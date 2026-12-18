@@ -1,5 +1,5 @@
 // Real-time Inbox. Open Inbox tabs hold a WebSocket to one Durable Object, and the Worker pings it the moment something
-// changes: a webhook landed (their message, our echo, a reaction), the AI started or stopped writing, a draft went out.
+// changes: a webhook landed (their message, our echo, a reaction), a reply went out.
 // The tab then pulls the fresh panes straight away. The 3s stamp poll in INBOX_JS (src/dashboard.ts) stays as the
 // fallback. Hibernating sockets: the object sleeps between pings, and "ping"/"pong" keepalives never wake it.
 

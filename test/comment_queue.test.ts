@@ -41,7 +41,7 @@ beforeEach(() => {
 afterEach(() => vi.unstubAllGlobals());
 
 async function setup() {
-  const env = { DB: makeD1(), SKOOL_LINK: "https://www.skool.com/your-community/about" } as unknown as Env;
+  const env = { DB: makeD1(), LINK: "https://www.skool.com/your-community/about" } as unknown as Env;
   await db.setSetting(env.DB, "ig_token", "tok");
   await db.setSetting(env.DB, "ig_account_id", ME);
   const t = await env.DB.prepare(
@@ -70,12 +70,12 @@ describe("private reply queue", () => {
         env.DB.prepare(`INSERT INTO comments (comment_id, subscriber_id, text, status, created_at, sent_at) VALUES (?1, ?2, 'x', 'sent', ?3, ?3)`).bind(`old${i}`, `o${i}`, T - 30 * MIN),
       ),
     );
-    await handleComment(env.DB, "tok", env.SKOOL_LINK, comment("c1"), T);
-    await handleComment(env.DB, "tok", env.SKOOL_LINK, comment("c2"), T + 1000);
+    await handleComment(env.DB, "tok", env.LINK, comment("c1"), T);
+    await handleComment(env.DB, "tok", env.LINK, comment("c2"), T + 1000);
     expect(privateReplies()).toHaveLength(0);
     expect((await status(env, "c1")).status).toBe("queued");
-    expect(await drainComments(env.DB, "tok", env.SKOOL_LINK, T + 10 * MIN)).toBe(0); // still no room
-    expect(await drainComments(env.DB, "tok", env.SKOOL_LINK, T + 31 * MIN)).toBe(2); // the old hour rolled off
+    expect(await drainComments(env.DB, "tok", env.LINK, T + 10 * MIN)).toBe(0); // still no room
+    expect(await drainComments(env.DB, "tok", env.LINK, T + 31 * MIN)).toBe(2); // the old hour rolled off
     expect(privateReplies().map((c) => c.body.recipient.comment_id)).toEqual(["c1", "c2"]);
     expect((await status(env, "c2")).status).toBe("sent");
   });
@@ -91,20 +91,20 @@ describe("private reply queue", () => {
         ),
       );
     await sent(HOURLY_BUDGET - 20, "old", T - 30 * MIN);
-    await drainComments(env.DB, "tok", env.SKOOL_LINK, T);
+    await drainComments(env.DB, "tok", env.LINK, T);
     expect(await db.getSetting(env.DB, "comment_sent_hour")).toBe(`${HOURLY_BUDGET - 20}:${T}`);
     // A drain or backfill pass stamped before the count and written after it: still counted.
     await sent(10, "late", T - 5 * MIN);
-    for (let i = 1; i <= 11; i++) await handleComment(env.DB, "tok", env.SKOOL_LINK, comment(`c${i}`), T + i * 1000);
+    for (let i = 1; i <= 11; i++) await handleComment(env.DB, "tok", env.LINK, comment(`c${i}`), T + i * 1000);
     expect(privateReplies()).toHaveLength(10); // 680 + 10 late + 10 sent now = the budget: the 11th waits
     expect((await status(env, "c11")).status).toBe("queued");
     // A backfill pass whose time is older than the saved count reads it too, and doesn't overwrite it.
-    await handleComment(env.DB, "tok", env.SKOOL_LINK, comment("c12"), T - MIN);
+    await handleComment(env.DB, "tok", env.LINK, comment("c12"), T - MIN);
     expect((await status(env, "c12")).status).toBe("queued");
     expect(await db.getSetting(env.DB, "comment_sent_hour")).toBe(`${HOURLY_BUDGET - 20}:${T}`); // read, never recounted
 
     // Past 2 minutes old the saved count isn't trusted: a recount, which also sees the old hour roll off.
-    await handleComment(env.DB, "tok", env.SKOOL_LINK, comment("c13"), T + 31 * MIN);
+    await handleComment(env.DB, "tok", env.LINK, comment("c13"), T + 31 * MIN);
     expect((await status(env, "c13")).status).toBe("sent");
     expect(await db.getSetting(env.DB, "comment_sent_hour")).toBe(`20:${T + 31 * MIN}`); // the 680 rolled off; the 20 from around T are older than 20 min
   });
@@ -112,32 +112,32 @@ describe("private reply queue", () => {
   it("a rate-limit refusal retries with backoff; a permanent error fails; past 7 days it expires", async () => {
     const env = await setup();
     failNext = "Calls to this api have exceeded the rate limit.";
-    await handleComment(env.DB, "tok", env.SKOOL_LINK, comment("c1"), T);
+    await handleComment(env.DB, "tok", env.LINK, comment("c1"), T);
     expect(await status(env, "c1")).toEqual({ status: "queued", attempts: 1 });
-    expect(await drainComments(env.DB, "tok", env.SKOOL_LINK, T + MIN)).toBe(0); // backoff: 2 minutes
-    expect(await drainComments(env.DB, "tok", env.SKOOL_LINK, T + 3 * MIN)).toBe(1);
+    expect(await drainComments(env.DB, "tok", env.LINK, T + MIN)).toBe(0); // backoff: 2 minutes
+    expect(await drainComments(env.DB, "tok", env.LINK, T + 3 * MIN)).toBe(1);
     expect((await status(env, "c1")).status).toBe("sent");
 
     failNext = "The comment was deleted";
-    await handleComment(env.DB, "tok", env.SKOOL_LINK, comment("c2"), T);
+    await handleComment(env.DB, "tok", env.LINK, comment("c2"), T);
     expect((await status(env, "c2")).status).toBe("failed");
 
     // Too many new conversations at once: Instagram says the thread doesn't exist. It waits an hour, then sends.
     failNext = "The thread owner has archived or deleted this conversation, or the thread does not exist.";
-    await handleComment(env.DB, "tok", env.SKOOL_LINK, comment("c4"), T);
+    await handleComment(env.DB, "tok", env.LINK, comment("c4"), T);
     expect(await status(env, "c4")).toEqual({ status: "queued", attempts: 1 });
-    expect(await drainComments(env.DB, "tok", env.SKOOL_LINK, T + 30 * MIN)).toBe(0);
+    expect(await drainComments(env.DB, "tok", env.LINK, T + 30 * MIN)).toBe(0);
     // A live comment still gets refused at T+55, so the retry holds off until it's been quiet 10 minutes.
     failNext = "The thread owner has archived or deleted this conversation, or the thread does not exist.";
-    await handleComment(env.DB, "tok", env.SKOOL_LINK, comment("c5"), T + 55 * MIN);
-    expect(await drainComments(env.DB, "tok", env.SKOOL_LINK, T + 61 * MIN)).toBe(0);
-    expect(await drainComments(env.DB, "tok", env.SKOOL_LINK, T + 66 * MIN)).toBe(1);
+    await handleComment(env.DB, "tok", env.LINK, comment("c5"), T + 55 * MIN);
+    expect(await drainComments(env.DB, "tok", env.LINK, T + 61 * MIN)).toBe(0);
+    expect(await drainComments(env.DB, "tok", env.LINK, T + 66 * MIN)).toBe(1);
     expect((await status(env, "c4")).status).toBe("sent");
     expect((await status(env, "c5")).status).toBe("queued");
 
     failNext = "rate limit";
-    await handleComment(env.DB, "tok", env.SKOOL_LINK, comment("c3"), T);
-    await drainComments(env.DB, "tok", env.SKOOL_LINK, T + 8 * 24 * 60 * MIN);
+    await handleComment(env.DB, "tok", env.LINK, comment("c3"), T);
+    await drainComments(env.DB, "tok", env.LINK, T + 8 * 24 * 60 * MIN);
     expect((await status(env, "c3")).status).toBe("expired");
   });
 });
@@ -150,18 +150,18 @@ describe("refused as too many new conversations", () => {
     const env = await setup();
     await env.DB.prepare(`UPDATE triggers SET public_reply = 'gotchu, sent'`).run();
     failNext = REFUSED;
-    await handleComment(env.DB, "tok", env.SKOOL_LINK, comment("c1"), T);
+    await handleComment(env.DB, "tok", env.LINK, comment("c1"), T);
     expect(publicReplies()).toEqual([]); // no "sent" for a DM that didn't go
 
     failNext = REFUSED;
-    await handleComment(env.DB, "tok", env.SKOOL_LINK, comment("c2"), T + 2 * MIN);
+    await handleComment(env.DB, "tok", env.LINK, comment("c2"), T + 2 * MIN);
     expect(await tellRefused(env.DB, "tok", T + 3 * MIN)).toBe(2);
     expect(publicReplies()).toHaveLength(2);
     expect(publicReplies()[0]).toMatch(/DM me AGENT/);
     expect(await tellRefused(env.DB, "tok", T + 4 * MIN)).toBe(0); // once per comment
 
     // When the retry gets through later, the normal reply goes out too.
-    expect(await drainComments(env.DB, "tok", env.SKOOL_LINK, T + 70 * MIN)).toBe(2);
+    expect(await drainComments(env.DB, "tok", env.LINK, T + 70 * MIN)).toBe(2);
     expect(publicReplies().slice(2)).toEqual(["gotchu, sent", "gotchu, sent"]);
   });
 
@@ -170,7 +170,7 @@ describe("refused as too many new conversations", () => {
     // A second post shares the keyword: the DM must run the one they commented on.
     const other = await env.DB.prepare(`INSERT INTO triggers (source, keyword, dm, media_id, enabled, created_at) VALUES ('comment', 'AGENT', '', 'reel2', 1, 1) RETURNING id`).first<{ id: number }>();
     failNext = REFUSED;
-    await handleComment(env.DB, "tok", env.SKOOL_LINK, comment("c1"), T);
+    await handleComment(env.DB, "tok", env.LINK, comment("c1"), T);
     await env.DB.prepare(`INSERT INTO leads (subscriber_id, created_at, last_inbound_at) VALUES ('lead-c1', ?1, ?1)`).bind(T + 5 * MIN).run();
     expect(await handleInboundFlow(env as any, "tok", { lead_id: "lead-c1", text: "Agent" } as any, undefined, false, T + 5 * MIN)).toBe(true);
     const dms = calls.filter((c) => c.url.endsWith("/me/messages") && c.body?.recipient?.id === "lead-c1" && c.body?.message);
@@ -179,7 +179,7 @@ describe("refused as too many new conversations", () => {
     expect(starts.map((r) => r.trigger_id)).not.toContain(other!.id);
     expect(starts).toHaveLength(1);
 
-    await drainComments(env.DB, "tok", env.SKOOL_LINK, T + 70 * MIN);
+    await drainComments(env.DB, "tok", env.LINK, T + 70 * MIN);
     expect((await status(env, "c1")).status).toBe("repeat");
     expect(privateReplies()).toHaveLength(1); // only the refused one
   });
@@ -193,7 +193,7 @@ describe("a DM keyword trigger added while Instagram refuses the comment DMs", (
     const env = await setup();
     await env.DB.prepare(`UPDATE triggers SET public_reply = 'sent', draft = ?1`).bind(JSON.stringify({ trigger: { source: "comment", keyword: "AGENT" }, nodes: [], edges: [] })).run();
     failNext = REFUSED;
-    await handleComment(env.DB, "tok", env.SKOOL_LINK, comment("c1"), T);
+    await handleComment(env.DB, "tok", env.LINK, comment("c1"), T);
     expect(await more(env)).toEqual([]); // not yet: the cron adds it with the "DM me" reply
     await tellRefused(env.DB, "tok", T + MIN);
     expect(await more(env)).toEqual([{ source: "dm", keyword: "AGENT", media_id: null, public_reply: null, id: "auto", auto: true }]);
@@ -209,7 +209,7 @@ describe("a DM keyword trigger added while Instagram refuses the comment DMs", (
     expect((await env.DB.prepare(`SELECT via FROM flow_starts WHERE subscriber_id = 'reader'`).first<{ via: string }>())?.via).toBe("auto");
 
     failNext = REFUSED;
-    await handleComment(env.DB, "tok", env.SKOOL_LINK, comment("c2"), T + 3 * MIN);
+    await handleComment(env.DB, "tok", env.LINK, comment("c2"), T + 3 * MIN);
     await tellRefused(env.DB, "tok", T + 4 * MIN);
     expect(await more(env)).toHaveLength(1); // once
   });
@@ -219,7 +219,7 @@ describe("a DM keyword trigger added while Instagram refuses the comment DMs", (
     await env.DB.prepare(`UPDATE triggers SET public_reply = 'sent'`).run();
     await env.DB.prepare(`INSERT INTO triggers (source, keyword, dm, enabled, created_at) VALUES ('dm', 'free, agent', '', 1, 1)`).run();
     failNext = REFUSED;
-    await handleComment(env.DB, "tok", env.SKOOL_LINK, comment("c1"), T);
+    await handleComment(env.DB, "tok", env.LINK, comment("c1"), T);
     await tellRefused(env.DB, "tok", T + MIN);
     expect(await more(env)).toEqual([]);
   });
@@ -235,7 +235,7 @@ describe("backlog of refused comments", () => {
     await env.DB.prepare(`UPDATE triggers SET public_reply = 'gotchu, sent'`).run();
     for (const [id, at] of [["old", T], ["mid", T + MIN], ["new", T + 2 * MIN], ["got", T + 3 * MIN]] as const) {
       failNext = REFUSED;
-      await handleComment(env.DB, "tok", env.SKOOL_LINK, comment(id), at);
+      await handleComment(env.DB, "tok", env.LINK, comment(id), at);
     }
     await env.DB.prepare(`UPDATE comments SET fallback_at = -1`).run(); // held, like the night it was built
     await env.DB.prepare(`UPDATE flow_starts SET status = 'sent' WHERE subscriber_id = 'lead-got'`).run(); // DM'd the keyword already
@@ -262,7 +262,7 @@ describe("backlog of refused comments", () => {
     const env = await setup();
     await env.DB.prepare(`UPDATE triggers SET public_reply = 'gotchu, sent'`).run();
     failNext = REFUSED;
-    await handleComment(env.DB, "tok", env.SKOOL_LINK, comment("one"), T);
+    await handleComment(env.DB, "tok", env.LINK, comment("one"), T);
     await env.DB.prepare(`UPDATE comments SET fallback_at = -1`).run();
     const e = { ...env, ALERT_TOPIC: undefined } as unknown as Env;
     const batch = env.DB.batch;
@@ -285,7 +285,7 @@ describe("missed-comment backfill", () => {
     expect(await syncComments(env, T)).toBe(0); // first pass only sets the starting point
     expect(privateReplies()).toHaveLength(0);
 
-    await handleComment(env.DB, "tok", env.SKOOL_LINK, comment("hooked"), T + MIN); // the webhook got this one
+    await handleComment(env.DB, "tok", env.LINK, comment("hooked"), T + MIN); // the webhook got this one
     feed = [
       { id: "ours", text: "gotchu fam, sent", timestamp: iso(T + 3 * MIN), from: { id: ME, username: "yourhandle" } },
       { id: "lost", text: "Agent 🔥", timestamp: iso(T + 2 * MIN), from: { id: "lead-lost", username: "l" } },

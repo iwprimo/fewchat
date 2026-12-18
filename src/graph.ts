@@ -28,12 +28,12 @@ export interface MessageData {
   quick_replies: QuickReply[]; // under the last bubble
 }
 export interface Rule {
-  field: "tag" | "stage" | "keyword" | "follows" | "paused";
+  field: "tag" | "keyword" | "follows";
   op: "is" | "not";
   value: string;
 }
 export interface ActionItem {
-  type: "add_tag" | "remove_tag" | "set_stage" | "pause_ai" | "resume_ai" | "handoff" | "start_automation";
+  type: "add_tag" | "remove_tag" | "start_automation";
   value: string;
 }
 export interface Variant {
@@ -82,9 +82,8 @@ export const KEYWORDLESS = new Set<Source>(["mention", "welcome", "none"]);
 // only make sense alone.
 export const EXTRA_SOURCES: Source[] = ["dm", "story", "mention"];
 export const MAX_TRIGGERS = 10;
-export const STAGES = ["opener", "lead", "qualify", "pitch", "link_sent", "joined", "closed"];
-const ACTIONS: ActionItem["type"][] = ["add_tag", "remove_tag", "set_stage", "pause_ai", "resume_ai", "handoff", "start_automation"];
-const FIELDS: Rule["field"][] = ["tag", "stage", "keyword", "follows", "paused"];
+const ACTIONS: ActionItem["type"][] = ["add_tag", "remove_tag", "start_automation"];
+const FIELDS: Rule["field"][] = ["tag", "keyword", "follows"];
 
 const str = (v: unknown, max: number) => (typeof v === "string" ? v : v == null ? "" : String(v)).slice(0, max);
 const num = (v: unknown, d = 0) => (Number.isFinite(Number(v)) ? Number(v) : d);

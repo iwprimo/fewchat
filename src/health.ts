@@ -12,7 +12,6 @@ const HOUR = 60 * MIN;
 const DAY = 24 * HOUR;
 const QUIET_MS = 60 * MIN; // Instagram sends something (DMs, seen receipts, comments) far more often than this
 const CRON_STRIKES = 5;
-const WAITING_MS = 30 * MIN; // a lead who spoke last this long ago with no draft: the AI isn't answering
 const KEEP_ERRORS_MS = 30 * DAY;
 
 export async function alert(env: Env, kind: string, title: string, body: string, now: number, every = HOUR): Promise<boolean> {
@@ -83,15 +82,6 @@ export async function recentProblems(d1: D1Database, since: number): Promise<Pro
   return results.map((p) => (p.kind === WAITING && /thread does not exist/i.test(p.detail ?? "") ? { ...p, detail: CAPPED } : p));
 }
 
-// Leads who spoke last 30+ min ago (inside the 24h window) with no draft. With the AI on these mean the setter is broken;
-// with it off they're waiting on the owner. Threads switched on one at a time (ai_on) count as "on" either way.
-export async function waitingLeads(env: Env, now: number): Promise<{ broken: number; offWaiting: number }> {
-  const aiOn = env.AUTOPILOT === "true";
-  const shouldDraft = await db.leadsNeedingDraft(env.DB, now, WAITING_MS, !aiOn);
-  const all = aiOn ? shouldDraft : await db.leadsNeedingDraft(env.DB, now, WAITING_MS, false);
-  return { broken: shouldDraft.length, offWaiting: all.length - shouldDraft.length };
-}
-
 // Every webhook bumps this (at most once a minute), so silence is measurable.
 export async function webhookSeen(d1: D1Database, now: number): Promise<void> {
   const last = Number((await db.getSetting(d1, "webhook_at")) ?? 0);
@@ -141,7 +131,7 @@ export async function checkHealth(env: Env, now: number): Promise<void> {
     await alert(env, "webhook", "Instagram webhook is quiet", `Nothing from Instagram for ${Math.round((now - heard) / MIN)} min. The DM and comment backfills keep catching up, but check the Meta app's webhook subscription.`, now);
   }
 
-  // Failures that leave no send row (public replies, AI drafts, button taps, flow runs, token refresh): 3 of a kind in 15 min.
+  // Failures that leave no send row (public replies, button taps, flow runs, token refresh): 3 of a kind in 15 min.
   const { results: kinds } = await env.DB.prepare(
     `SELECT kind, COUNT(*) n, (SELECT detail FROM errors x WHERE x.kind = e.kind ORDER BY id DESC LIMIT 1) detail
      FROM errors e WHERE created_at > ?1 GROUP BY kind HAVING COUNT(*) >= 3`,
@@ -149,13 +139,6 @@ export async function checkHealth(env: Env, now: number): Promise<void> {
     .bind(since)
     .all<{ kind: string; n: number; detail: string }>();
   for (const k of kinds) await alert(env, `errors:${k.kind}`, `${k.kind} failing (${k.n} in 15 min)`, `Last error: ${k.detail}`, now);
-
-  // The AI on (master switch or a thread switched on by hand) and not drafting is a fault. The AI being off is the owner's
-  // choice (off until further notice since 2026-11-19), so that only shows on the Dashboard's Problems card, no alert.
-  const waiting = await waitingLeads(env, now);
-  if (waiting.broken) {
-    await alert(env, "unanswered", `${waiting.broken} leads waiting on the AI`, `They wrote 30+ min ago, the AI is on for them, and no reply was drafted. See Problems on the Dashboard.`, now);
-  }
 
   // Automations stuck mid-flow: a smart delay that never ran, a message that never settled.
   const flows = await env.DB.prepare(

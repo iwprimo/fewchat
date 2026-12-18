@@ -3,8 +3,6 @@ import { fileURLToPath } from "node:url";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { makeD1 } from "./d1shim";
 
-vi.mock("../src/brain", async (orig) => ({ ...(await orig<typeof import("../src/brain")>()), decide: vi.fn() }));
-
 import { lockNextPost, NEXT_POST, type Trigger } from "../src/comments";
 import { syncComments } from "../src/comment_sync";
 import { editorGraph } from "../src/graph";
@@ -23,17 +21,9 @@ const ctx = { waitUntil: () => {}, passThroughOnException: () => {} } as unknown
 function makeEnv(): Env {
   return {
     DB: makeD1(),
-    ANTHROPIC_API_KEY: "test",
-    MANYCHAT_API_KEY: "",
-    INBOUND_SECRET: "s",
     ADMIN_PASSWORD: "pw",
     REVIEW_PASSWORD: "rv",
-    AI: {} as Ai,
-    SKOOL_LINK: LINK,
-    AUTOPILOT: "false",
-    REPLY_DELAY_MIN_S: "60",
-    REPLY_DELAY_MAX_S: "240",
-    TRANSPORT: "meta",
+    LINK: LINK,
     META_IG_APP_ID: "100000000000001",
     META_APP_SECRET: "appsecret",
     META_VERIFY_TOKEN: "vt",
@@ -186,15 +176,15 @@ const BRANCHY: Graph = {
       kind: "message",
       x: 380,
       y: 0,
-      data: { bubbles: [{ text: "pick one", buttons: [{ id: "yt", title: "YouTube" }, { id: "site", title: "Site", url: "{{SKOOL_LINK}}" }] }], quick_replies: [{ id: "ai", title: "AI stuff" }] },
+      data: { bubbles: [{ text: "pick one", buttons: [{ id: "yt", title: "YouTube" }, { id: "site", title: "Site", url: "{{LINK}}" }] }], quick_replies: [{ id: "ai", title: "AI stuff" }] },
     },
-    { id: "a1", kind: "action", x: 760, y: 0, data: { actions: [{ type: "add_tag", value: "yt" }, { type: "set_stage", value: "qualify" }] } },
+    { id: "a1", kind: "action", x: 760, y: 0, data: { actions: [{ type: "add_tag", value: "yt" }] } },
     { id: "c1", kind: "condition", x: 1140, y: 0, data: { match: "all", rules: [{ field: "tag", op: "is", value: "YT" }] } },
     { id: "m2", kind: "message", x: 1520, y: -100, data: { bubbles: [{ text: "yt path", buttons: [] }, { text: "second bubble", buttons: [] }], quick_replies: [] } },
     { id: "m3", kind: "message", x: 1520, y: 200, data: { bubbles: [{ text: "no tag", buttons: [] }], quick_replies: [] } },
     { id: "r1", kind: "randomizer", x: 760, y: 300, data: { variants: [{ id: "A", label: "A", weight: 100 }, { id: "B", label: "B", weight: 0 }] } },
-    { id: "a2", kind: "action", x: 1140, y: 300, data: { actions: [{ type: "add_tag", value: "ai" }, { type: "handoff", value: "" }] } },
-    { id: "m4", kind: "message", x: 1520, y: 400, data: { bubbles: [{ text: "never sent: handoff ended the flow", buttons: [] }], quick_replies: [] } },
+    { id: "a2", kind: "action", x: 1140, y: 300, data: { actions: [{ type: "add_tag", value: "ai" }] } },
+    { id: "m4", kind: "message", x: 1520, y: 400, data: { bubbles: [{ text: "after the tag", buttons: [] }], quick_replies: [] } },
   ],
   edges: [
     { from: "trigger", port: "next", to: "m1" },
@@ -204,7 +194,7 @@ const BRANCHY: Graph = {
     { from: "c1", port: "no", to: "m3" },
     { from: "m1", port: "ai", to: "r1" },
     { from: "r1", port: "A", to: "a2" },
-    { from: "a2", port: "next", to: "m4" }, // kept, but the handoff ends the flow before it
+    { from: "a2", port: "next", to: "m4" },
     { from: "m1", port: "site", to: "m3" }, // dropped: link buttons have no port
     { from: "m1", port: "next", to: "trigger" }, // dropped: nothing connects into When...
   ],
@@ -253,20 +243,16 @@ describe("the canvas: draft, publish, branching runs", () => {
       },
     ]);
 
-    // YouTube: tag + stage, then the condition sees the tag (any case) and takes Yes: two bubbles.
+    // YouTube: tag, then the condition sees the tag (any case) and takes Yes: two bubbles.
     await post(env, tap("YouTube", "b:1:yt"));
     expect(sent().slice(1).map(textOf)).toEqual(["yt path", "second bubble"]);
-    const lead = await db.getLead(env.DB, LEAD);
-    expect(lead?.stage).toBe("qualify");
     expect((await env.DB.prepare(`SELECT tag FROM lead_tags`).all()).results).toEqual([{ tag: "yt" }]);
     await post(env, tap("YouTube", "b:1:yt")); // a button works once
     expect(sends()).toHaveLength(3);
 
-    // The quick reply (riding as a button) goes through the randomizer to the handoff, which ends the flow.
-    await db.setLeadStatus(env.DB, LEAD, "paused");
+    // The quick reply (riding as a button) goes through the randomizer to the tag, then the next message.
     await post(env, tap("AI stuff", "q:1:ai"));
-    expect(sends()).toHaveLength(3);
-    expect((await db.getLead(env.DB, LEAD))?.status).toBe("active");
+    expect(sends()).toHaveLength(4);
     expect((await env.DB.prepare(`SELECT tag FROM lead_tags ORDER BY tag`).all()).results).toEqual([{ tag: "ai" }, { tag: "yt" }]);
 
     const click = await worker.fetch(new Request(`${ORIGIN}/f/1/site`), env, ctx);
@@ -318,7 +304,7 @@ describe("the canvas: draft, publish, branching runs", () => {
       nodes: [
         { id: "trigger", kind: "trigger", x: 0, y: 0, data: {} },
         { id: "c", kind: "condition", x: 380, y: 0, data: { match: "all", rules: [{ field: "follows", op: "is", value: "" }] } },
-        { id: "yes", kind: "message", x: 760, y: 0, data: { bubbles: [{ text: "here: {{SKOOL_LINK}}", buttons: [] }], quick_replies: [] } },
+        { id: "yes", kind: "message", x: 760, y: 0, data: { bubbles: [{ text: "here: {{LINK}}", buttons: [] }], quick_replies: [] } },
         { id: "no", kind: "message", x: 760, y: 200, data: { bubbles: [{ text: "follow first!", buttons: [] }], quick_replies: [] } },
       ],
       edges: [
@@ -417,7 +403,7 @@ describe("the Automations page", () => {
     expect((await worker.fetch(form(`/admin/automations/${a}/purge`), env, ctx)).status).toBe(400); // only from Trash
 
     const basic = await (await get(env, "/admin/automations?tab=basic")).text();
-    expect(basic).toContain("Default Reply");
+    expect(basic).not.toContain("Default Reply");
     expect(basic).toContain('name="template" value="welcome"');
     expect((await worker.fetch(form(`/admin/automations/${a}/delete`, {}, "rv"), env, ctx)).status).toBe(403);
   });

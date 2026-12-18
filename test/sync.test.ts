@@ -2,7 +2,6 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { makeD1 } from "./d1shim";
 import * as db from "../src/db";
 import type { Env } from "../src/setter";
-import { draftFor } from "../src/setter";
 import { groupId, syncRecent } from "../src/sync";
 
 const ME = "17840000000000001";
@@ -14,17 +13,9 @@ const iso = (t: number) => new Date(t).toISOString().replace(".000Z", "+0000");
 function makeEnv(): Env {
   return {
     DB: makeD1(),
-    AI: {} as Ai,
-    ANTHROPIC_API_KEY: "test",
-    MANYCHAT_API_KEY: "",
-    INBOUND_SECRET: "s",
     ADMIN_PASSWORD: "pw",
     REVIEW_PASSWORD: "rv",
-    SKOOL_LINK: "https://www.skool.com/your-community/about",
-    AUTOPILOT: "false",
-    REPLY_DELAY_MIN_S: "60",
-    REPLY_DELAY_MAX_S: "240",
-    TRANSPORT: "meta",
+    LINK: "https://www.skool.com/your-community/about",
     META_IG_APP_ID: "100000000000001",
     META_APP_SECRET: "appsecret",
     META_VERIFY_TOKEN: "vt",
@@ -219,7 +210,6 @@ describe("missed-DM sync", () => {
     expect(group.last_at).toBe(T0 + 3 * MIN);
     expect((await db.history(env.DB, "11")).map((m) => m.text)).toEqual(["our own dm"]);
     expect((await db.getLead(env.DB, "11"))!.last_at).toBe(T0); // the 1:1 preview no longer shows the group's message
-    expect(await draftFor(env, group, T0 + 6 * MIN)).toBeNull();
     expect(await syncRecent(env, T0 + 7 * MIN)).toBe(0); // nothing twice
   });
 });

@@ -1,9 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { makeD1 } from "./d1shim";
 
-vi.mock("../src/brain", async (orig) => ({ ...(await orig<typeof import("../src/brain")>()), decide: vi.fn() }));
-
-import { decide } from "../src/brain";
 import * as db from "../src/db";
 import worker from "../src/index";
 import { matches } from "../src/comments";
@@ -20,17 +17,9 @@ const ctx = { waitUntil: () => {}, passThroughOnException: () => {} } as unknown
 function makeEnv(over: Partial<Env> = {}): Env {
   return {
     DB: makeD1(),
-    AI: {} as Ai,
-    ANTHROPIC_API_KEY: "test",
-    MANYCHAT_API_KEY: "",
-    INBOUND_SECRET: "s",
     ADMIN_PASSWORD: "pw",
     REVIEW_PASSWORD: "rv",
-    SKOOL_LINK: "https://www.skool.com/your-community/about",
-    AUTOPILOT: "true", // the AI is on (autopilot) or off; off drafts nothing
-    REPLY_DELAY_MIN_S: "60",
-    REPLY_DELAY_MAX_S: "240",
-    TRANSPORT: "meta",
+    LINK: "https://www.skool.com/your-community/about",
     META_IG_APP_ID: "100000000000001",
     META_APP_SECRET: "appsecret",
     META_VERIFY_TOKEN: "vt",
@@ -72,7 +61,6 @@ beforeEach(() => {
       return Response.json({});
     }),
   );
-  vi.mocked(decide).mockResolvedValue({ action: "reply", bubbles: ["yooo", "whats ur biz rn?"], stage: "lead", note: "" });
 });
 afterEach(() => vi.unstubAllGlobals());
 
@@ -119,107 +107,6 @@ describe("/meta endpoint", () => {
   });
 });
 
-describe("meta flow", () => {
-  it("drafts, sends each bubble through the Send API, and ignores the echoes of its own sends", async () => {
-    const env = makeEnv();
-    await db.setSetting(env.DB, "ig_token", "tok");
-    const t0 = Date.now();
-    await post(env, msg({ mid: "m1", text: "hey saw ur reel" }));
-    await tick(env, t0 + MIN);
-    const draft = (await db.getDraft(env.DB, 1))!;
-    await sendDraft(env, draft, t0 + MIN);
-    const sends = graphCalls.filter((c) => c.url.endsWith("/me/messages"));
-    expect(sends.map((c) => (c.body as { message: { text: string } }).message.text)).toEqual(["yooo", "whats ur biz rn?"]);
-    expect((sends[0].body as { recipient: { id: string } }).recipient.id).toBe(LEAD);
-    // Meta echoes our own two messages back
-    await post(env, msg({ mid: "out-1", text: "yooo" }, true));
-    await post(env, msg({ mid: "out-2", text: "whats ur biz rn?" }, true));
-    expect((await db.history(env.DB, LEAD)).map((m) => m.role)).toEqual(["lead", "bot", "bot"]);
-    expect((await db.getDraft(env.DB, 1))?.status).toBe("sent");
-  });
-
-  it("a reply sent by hand (or Manychat) kills the pending draft and stops drafting until the lead talks again", async () => {
-    const env = makeEnv();
-    const t0 = Date.now();
-    await post(env, msg({ mid: "m1", text: "EDIT" }));
-    await tick(env, t0 + MIN);
-    await post(env, msg({ mid: "mc-1", text: "here's the guide 👇", app_id: 1234 }, true)); // Manychat lead magnet
-    expect((await db.getDraft(env.DB, 1))?.status).toBe("superseded");
-    await tick(env, t0 + 2 * MIN);
-    expect(decide).toHaveBeenCalledTimes(1);
-    await post(env, msg({ mid: "m2", text: "got it thanks" }));
-    await tick(env, t0 + 4 * MIN);
-    expect(decide).toHaveBeenCalledTimes(2);
-  });
-
-  it("fails the draft cleanly when Instagram isn't connected", async () => {
-    const env = makeEnv();
-    const t0 = Date.now();
-    await post(env, msg({ mid: "m1", text: "hey" }));
-    await tick(env, t0 + MIN);
-    await sendDraft(env, (await db.getDraft(env.DB, 1))!, t0 + MIN);
-    const d = await db.getDraft(env.DB, 1);
-    expect(d?.status).toBe("failed");
-    expect(d?.error).toContain("not connected");
-  });
-});
-
-describe("manychat fallback", () => {
-  const viaManychat = (env: Env, text: string) =>
-    worker.fetch(
-      new Request("https://x/manychat", {
-        method: "POST",
-        headers: { "X-Setter-Key": "s" },
-        body: JSON.stringify({ subscriber_id: "5550001", username: "{{instagram_username}}", first_name: "", text }),
-      }),
-      env, ctx);
-
-  it("reads ig_id past 2^53 without rounding", async () => {
-    MC_IG_ID = "9300000000000001";
-    const { getSubscriber } = await import("../src/manychat");
-    expect((await getSubscriber("k", "5550001")).ig_id).toBe("9300000000000001");
-    MC_IG_ID = LEAD;
-  });
-
-  it("files a Manychat DM under the Instagram id, answers through Manychat, and the echo doesn't double it", async () => {
-    const env = makeEnv({ MANYCHAT_API_KEY: "mc" });
-    await db.setSetting(env.DB, "ig_token", "tok");
-    const t0 = Date.now();
-    await viaManychat(env, "how much is it");
-    const lead = (await db.getLead(env.DB, LEAD))!;
-    expect(lead).toMatchObject({ mc_id: "5550001", username: "lead.handle", first_name: "Sam Lee" });
-    await tick(env, t0 + MIN);
-    await sendDraft(env, (await db.getDraft(env.DB, 1))!, t0 + MIN);
-    const mc = graphCalls.filter((c) => c.url.includes("sendContent"));
-    expect(mc).toHaveLength(1);
-    expect(mc[0].body).toMatchObject({ subscriber_id: 5550001 });
-    expect(graphCalls.some((c) => c.url.endsWith("/me/messages"))).toBe(false);
-    // Meta echoes Manychat's sends: they claim the stored bubbles instead of adding copies
-    await post(env, msg({ mid: "e1", text: "yooo" }, true));
-    await post(env, msg({ mid: "e2", text: "whats ur biz rn?" }, true));
-    expect((await db.history(env.DB, LEAD)).map((m) => [m.role, m.mid])).toEqual([
-      ["lead", null],
-      ["bot", "e1"],
-      ["bot", "e2"],
-    ]);
-  });
-
-  it("a DM that arrives down both pipes is recorded once, either order; distinct Meta messages still both land", async () => {
-    const env = makeEnv({ MANYCHAT_API_KEY: "mc" });
-    await post(env, msg({ mid: "m1", text: "hey" }));
-    await viaManychat(env, "hey");
-    await viaManychat(env, "u there?");
-    await post(env, msg({ mid: "m2", text: "u there?" }));
-    await post(env, msg({ mid: "m3", text: "u there?" }));
-    expect((await db.history(env.DB, LEAD)).map((m) => [m.text, m.mid])).toEqual([
-      ["hey", "m1"],
-      ["u there?", "m2"],
-      ["u there?", "m3"],
-    ]);
-    expect((await db.getLead(env.DB, LEAD))?.mc_id).toBe("5550001");
-  });
-});
-
 const comment = (text: string, id = "c1", from = LEAD, media = "reel1") => ({
   object: "instagram",
   entry: [{ id: ME, time: 1, changes: [{ field: "comments", value: { id, text, from: { id: from, username: "lead.handle" }, media: { id: media } } }] }],
@@ -227,7 +114,7 @@ const comment = (text: string, id = "c1", from = LEAD, media = "reel1") => ({
 
 async function addTrigger(env: Env, keyword: string, media_id: string | null = null, public_reply: string | null = "sent 📩") {
   await env.DB.prepare(`INSERT INTO triggers (keyword, media_id, dm, public_reply, created_at) VALUES (?1, ?2, ?3, ?4, 0)`)
-    .bind(keyword, media_id, "here u go {{SKOOL_LINK}}", public_reply)
+    .bind(keyword, media_id, "here u go {{LINK}}", public_reply)
     .run();
 }
 
@@ -254,7 +141,7 @@ describe("comment-to-DM", () => {
     expect(matches("  ", "anything")).toBe(false);
   });
 
-  it("DMs the commenter once, replies publicly, and hands the thread to the setter only after they answer", async () => {
+  it("DMs the commenter once and replies publicly", async () => {
     const env = makeEnv();
     await db.setSetting(env.DB, "ig_token", "tok");
     await addTrigger(env, "AI");
@@ -270,19 +157,13 @@ describe("comment-to-DM", () => {
       ["bot", "here u go https://www.skool.com/your-community/about"],
     ]);
 
-    // The echo of our DM is not a second message; a comment alone never triggers a draft.
+    // The echo of our DM is not a second message.
     await post(env, msg({ mid: "out-1", text: "here u go https://www.skool.com/your-community/about" }, true));
-    const t0 = Date.now();
-    await tick(env, t0 + MIN);
-    expect(decide).not.toHaveBeenCalled();
+    expect(await db.history(env.DB, LEAD)).toHaveLength(2);
 
     // Same person, same keyword on another post: no second DM.
     await post(env, comment("AI", "c2"));
     expect(await status(env, "c2")).toBe("repeat");
-
-    await post(env, msg({ mid: "m1", text: "thanks whats inside?" }));
-    await tick(env, t0 + 2 * MIN);
-    expect(decide).toHaveBeenCalledTimes(1);
   });
 
   it("post-specific triggers win, non-matching comments are just logged, failures are recorded", async () => {

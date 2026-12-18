@@ -12,17 +12,9 @@ const ctx = { waitUntil: () => {}, passThroughOnException: () => {} } as unknown
 function makeEnv(): Env {
   return {
     DB: makeD1(),
-    AI: {} as Ai,
-    ANTHROPIC_API_KEY: "test",
-    MANYCHAT_API_KEY: "",
-    INBOUND_SECRET: "s",
     ADMIN_PASSWORD: "pw",
     REVIEW_PASSWORD: "rv",
-    SKOOL_LINK: "https://www.skool.com/your-community/about",
-    AUTOPILOT: "false",
-    REPLY_DELAY_MIN_S: "60",
-    REPLY_DELAY_MAX_S: "240",
-    TRANSPORT: "meta",
+    LINK: "https://www.skool.com/your-community/about",
     META_IG_APP_ID: "100000000000001",
     META_APP_SECRET: "appsecret",
     META_VERIFY_TOKEN: "vt",

@@ -213,7 +213,7 @@ var KINDS = {
   message: { t: "Send Message", d: "Text, buttons and quick replies", ic: "ig" },
   delay: { t: "Smart Delay", d: "Wait, then continue", ic: "clock" },
   condition: { t: "Condition", d: "Split by tag, stage, keyword, follow", ic: "split" },
-  action: { t: "Actions", d: "Tag, stage, pause, hand off to the AI", ic: "bolt" },
+  action: { t: "Actions", d: "Tag, untag, start another automation", ic: "bolt" },
   randomizer: { t: "Randomizer", d: "A/B split", ic: "shuffle" }
 };
 var SRC = {
@@ -224,8 +224,8 @@ var SRC = {
   welcome: "New conversation (their first message ever)",
   none: "Only from a button, Conversation Starter or another automation"
 };
-var FIELDS = { tag: "Tag", stage: "Stage", keyword: "Their last message contains", follows: "Follows you", paused: "AI is paused for them" };
-var ACTS = { add_tag: "Add tag", remove_tag: "Remove tag", set_stage: "Set stage", pause_ai: "Pause the AI", resume_ai: "Resume the AI", handoff: "Hand off to the AI setter (ends the flow)", start_automation: "Start another automation" };
+var FIELDS = { tag: "Tag", keyword: "Their last message contains", follows: "Follows you" };
+var ACTS = { add_tag: "Add tag", remove_tag: "Remove tag", start_automation: "Start another automation" };
 
 // ---------- tiny DOM helper ----------
 function h(tag, a, kids) {
@@ -526,7 +526,7 @@ function port(id, p) { return h("span", { class: "pt" + (edgeFrom(id, p) ? " on"
 function statsRow(items) { return h("div", { class: "stats" }, items.map(function (i) { return h("div", null, [String(i[0]), h("small", { text: i[1] })]); })); }
 function richText(t) {
   if (!t) return h("span", { class: "ph", text: "Add a text" });
-  var parts = t.split("{{SKOOL_LINK}}"), out = [];
+  var parts = t.split("{{LINK}}"), out = [];
   parts.forEach(function (p, i) { if (i) out.push(h("span", { class: "lk", text: B.link })); out.push(p); });
   return out;
 }
@@ -582,8 +582,8 @@ function card(n) {
     body.push(h("div", { class: "br" }, [h("span", null, ["Yes ", h("small", { text: fmt(p.yes) })]), port(n.id, "yes")]));
     body.push(h("div", { class: "br" }, [h("span", null, ["Otherwise ", h("small", { text: fmt(p.no) })]), port(n.id, "no")]));
   } else if (n.kind === "action") {
-    d.actions.forEach(function (a) { body.push(h("div", { class: "ln" }, [h("small", { text: ACTS[a.type].replace(" (ends the flow)", "") }), h("div", { text: actText(a) })])); });
-    if (!d.actions.some(function (a) { return a.type === "handoff"; })) foot = nextRow(n);
+    d.actions.forEach(function (a) { body.push(h("div", { class: "ln" }, [h("small", { text: ACTS[a.type] || a.type }), h("div", { text: actText(a) })])); });
+    foot = nextRow(n);
   } else if (n.kind === "randomizer") {
     var vp2 = st.ports || {}, tot = d.variants.reduce(function (s, v) { return s + v.weight; }, 0);
     d.variants.forEach(function (v) { body.push(h("div", { class: "br" }, [h("span", null, [v.label + " ", h("small", { text: (tot ? Math.round((100 * v.weight) / tot) : 0) + "% · " + fmt(vp2[v.id]) })]), port(n.id, v.id)])); });
@@ -597,16 +597,13 @@ function ruleText(r) {
   var not = r.op === "not";
   switch (r.field) {
     case "tag": return (not ? "Doesn't have tag " : "Has tag ") + (r.value || "…");
-    case "stage": return "Stage " + (not ? "isn't " : "is ") + (r.value || "…");
     case "keyword": return "Last message " + (not ? "doesn't contain " : "contains ") + (r.value || "…");
     case "follows": return not ? "Doesn't follow you" : "Follows you";
-    case "paused": return not ? "AI is on for them" : "AI is paused for them";
   }
   return "";
 }
 function actText(a) {
   if (a.type === "start_automation") return autoName(a.value);
-  if (a.type === "pause_ai" || a.type === "resume_ai" || a.type === "handoff") return a.type === "handoff" ? "The AI setter takes it from here" : "";
   return a.value || "…";
 }
 
@@ -957,7 +954,6 @@ function lbl(t, extra) { return h("label", null, [t, extra || null]); }
 function xBtn(on, title) { return RO ? null : h("button", { class: "x", title: title || "Remove", onclick: function () { on(); changed(true); } }, "×"); }
 function more(t, on, dis) { return RO ? null : h("button", { class: "lnk", disabled: !!dis, onclick: function () { on(); changed(true); } }, t); }
 function tagList() { return h("datalist", { id: "fe-tags" }, B.tags.map(function (t) { return h("option", { value: t }); })); }
-function stageOpts() { var o = {}; B.stages.forEach(function (s) { o[s] = s.replace("_", " "); }); return o; }
 function autoOpts() { var o = { "": "Pick an automation" }; B.automations.forEach(function (a) { if (String(a.id) !== String(B.id)) o[a.id] = a.name; }); return o; }
 
 function addTrigger() {
@@ -1041,7 +1037,7 @@ function messageForm(n) {
     var g = h("div", { class: "grp" }, [
       h("div", { class: "rw" }, [lbl("Text " + (i + 1), cnt), d.bubbles.length > 1 ? xBtn(function () { d.bubbles.splice(i, 1); }, "Remove this text") : null]),
       ta,
-      RO ? null : h("button", { class: "lnk", onclick: function () { var p = ta.selectionStart || ta.value.length; b.text = b.text.slice(0, p) + "{{SKOOL_LINK}}" + b.text.slice(p); renderPanel(); changed(false); } }, "+ Skool link")
+      RO ? null : h("button", { class: "lnk", onclick: function () { var p = ta.selectionStart || ta.value.length; b.text = b.text.slice(0, p) + "{{LINK}}" + b.text.slice(p); renderPanel(); changed(false); } }, "+ Skool link")
     ]);
     b.buttons.forEach(function (x, j) {
       g.appendChild(h("div", { class: "rw" }, [
@@ -1049,7 +1045,7 @@ function messageForm(n) {
         pick(x.url === undefined ? "next" : "url", { next: "Next step", url: "Open link" }, function (v) { if (v === "url") x.url = x.url || ""; else delete x.url; }),
         xBtn(function () { b.buttons.splice(j, 1); })
       ]));
-      if (x.url !== undefined) g.appendChild(inp(x.url, function (v) { x.url = v; }, { placeholder: "https://...  or {{SKOOL_LINK}}" }));
+      if (x.url !== undefined) g.appendChild(inp(x.url, function (v) { x.url = v; }, { placeholder: "https://...  or {{LINK}}" }));
     });
     add(g, more("+ Add button", function () { b.buttons.push({ id: rid("b"), title: "", url: undefined }); }, b.buttons.length >= 3));
     out.push(g);
@@ -1074,8 +1070,7 @@ function conditionForm(n) {
   var d = n.data, out = [lbl("Go to Yes when"), pick(d.match, { all: "All of these are true", any: "Any of these is true" }, function (v) { d.match = v; }), tagList()];
   d.rules.forEach(function (r, i) {
     var row = [pick(r.field, FIELDS, function (v) { r.field = v; r.value = ""; }), pick(r.op, { is: "is / yes", not: "is not / no" }, function (v) { r.op = v; })];
-    var val = r.field === "stage" ? pick(r.value || "", Object.assign({ "": "Pick a stage" }, stageOpts()), function (v) { r.value = v; })
-      : r.field === "tag" ? inp(r.value, function (v) { r.value = v; }, { list: "fe-tags", placeholder: "tag" })
+    var val = r.field === "tag" ? inp(r.value, function (v) { r.value = v; }, { list: "fe-tags", placeholder: "tag" })
       : r.field === "keyword" ? inp(r.value, function (v) { r.value = v; }, { placeholder: "price, cost" }) : null;
     out.push(h("div", { class: "grp" }, [h("div", { class: "rw" }, row.concat([xBtn(function () { d.rules.splice(i, 1); })])), val, r.field === "follows" ? h("p", { class: "hint", text: "Asks Instagram live. Only known after they've DM'd or tapped something, so a comment run counts as no." }) : null]));
   });
@@ -1086,12 +1081,10 @@ function actionForm(n) {
   var d = n.data, out = [tagList()];
   d.actions.forEach(function (a, i) {
     var val = a.type === "add_tag" || a.type === "remove_tag" ? inp(a.value, function (v) { a.value = v; }, { list: "fe-tags", placeholder: "tag" })
-      : a.type === "set_stage" ? pick(a.value || "", Object.assign({ "": "Pick a stage" }, stageOpts()), function (v) { a.value = v; })
       : a.type === "start_automation" ? pick(a.value || "", autoOpts(), function (v) { a.value = v; }) : null;
     out.push(h("div", { class: "grp" }, [h("div", { class: "rw" }, [pick(a.type, ACTS, function (v) { a.type = v; a.value = ""; }), xBtn(function () { d.actions.splice(i, 1); })]), val]));
   });
   out.push(more("+ Add action", function () { d.actions.push({ type: "add_tag", value: "" }); }, d.actions.length >= 10));
-  out.push(h("p", { class: "hint", text: "Hand off ends the flow: the AI setter answers their next message (and is switched back on for them if it was paused)." }));
   return out;
 }
 function randomizerForm(n) {

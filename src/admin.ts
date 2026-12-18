@@ -1,5 +1,4 @@
-// Admin basics behind basic auth: roles, the page shell, the Automations page, and the form posts for triggers and
-// pausing/resuming a lead. There is no approval queue: the AI is on (autopilot) or off.
+// Admin basics behind basic auth: roles, the page shell, the Automations page, and the form posts for triggers.
 
 import { automationsBody } from "./admin_flows";
 import * as db from "./db";
@@ -32,17 +31,16 @@ export function splitBubbles(text: string): string[] {
     .filter(Boolean);
 }
 
-export type Section = "Dashboard" | "Contacts" | "Automations" | "AI" | "Inbox" | "Settings" | "Profile" | "Help";
+export type Section = "Dashboard" | "Contacts" | "Automations" | "Inbox" | "Settings" | "Profile" | "Help";
 // The sidebar, top to bottom. [section, label, href, icon]
 const NAV: [Section, string, string, string][] = [
   ["Dashboard", "Home", "/admin/dashboard", "home"],
   ["Contacts", "Contacts", "/admin/contacts", "user"],
   ["Automations", "Automation", "/admin/automations", "automations"],
-  ["AI", "AI", "/admin/ai", "sparkles"],
   ["Inbox", "Inbox", "/admin/inbox", "chat"],
   ["Settings", "Settings", "/admin/settings", "settings"],
 ];
-const TITLE: Record<Section, string> = { Dashboard: "Home", Contacts: "Contacts", Automations: "Automation", AI: "AI", Inbox: "Inbox", Settings: "Settings", Profile: "My Profile", Help: "Help" };
+const TITLE: Record<Section, string> = { Dashboard: "Home", Contacts: "Contacts", Automations: "Automation", Inbox: "Inbox", Settings: "Settings", Profile: "My Profile", Help: "Help" };
 
 // The connected Instagram account, for the sidebar and My Profile. Asked from Instagram at most every 6 hours (setting
 // `ig_profile`); a failed read keeps the last answer, so no page ever waits on or breaks over it.

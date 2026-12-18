@@ -15,17 +15,9 @@ const ctx = { waitUntil: () => {}, passThroughOnException: () => {} } as unknown
 function makeEnv(): Env {
   return {
     DB: makeD1(),
-    ANTHROPIC_API_KEY: "test",
-    MANYCHAT_API_KEY: "mc",
-    INBOUND_SECRET: "s",
     ADMIN_PASSWORD: "pw",
     REVIEW_PASSWORD: "rv",
-    AI: {} as Ai,
-    SKOOL_LINK: "https://www.skool.com/your-community/about",
-    AUTOPILOT: "false",
-    REPLY_DELAY_MIN_S: "0",
-    REPLY_DELAY_MAX_S: "0",
-    TRANSPORT: "meta",
+    LINK: "https://www.skool.com/your-community/about",
     META_IG_APP_ID: "100000000000001",
     META_APP_SECRET: "appsecret",
     META_VERIFY_TOKEN: "vt",
@@ -155,14 +147,13 @@ describe("charts", () => {
 });
 
 describe("the shell and its other pages", () => {
-  it("the sidebar is Home, Contacts, Automation, AI, Inbox, Settings, then the collapse button, My Profile and the light / dark toggle", async () => {
+  it("the sidebar is Home, Contacts, Automation, Inbox, Settings, then the collapse button, My Profile and the light / dark toggle", async () => {
     const env = makeEnv();
     const html = await get(env, "/admin/contacts");
     expect([...html.matchAll(/<a class="nv[^"]*" href="([^"]+)" title="([^"]+)"/g)].map((m) => `${m[2]} ${m[1]}`)).toEqual([
       "Home /admin/dashboard",
       "Contacts /admin/contacts",
       "Automation /admin/automations",
-      "AI /admin/ai",
       "Inbox /admin/inbox",
       "Settings /admin/settings",
       "My Profile /admin/profile",
@@ -208,17 +199,4 @@ describe("the shell and its other pages", () => {
     expect(names(await get(env, "/admin/contacts", "rv"))).toEqual(["3"]);
   });
 
-  it("each settings form saves its own section and leaves the other alone", async () => {
-    const env = makeEnv();
-    const post = (form: Record<string, string>) =>
-      worker.fetch(new Request("https://x/admin/settings", { method: "POST", body: new URLSearchParams(form), headers: { Authorization: `Basic ${btoa("me:pw")}` } }), env, ctx);
-    const { getConfig } = await import("../src/settings");
-    await post({ autopilot: "true", skool_link: "https://example.com/a", track_links: "true", pause_on_manual_reply: "true", auto_resume_hours: "4", reply_delay_min_s: "1", reply_delay_max_s: "2" });
-    const ai = await post({ section: "ai", auto_resume_hours: "9", reply_delay_min_s: "3", reply_delay_max_s: "5" });
-    expect(ai.headers.get("Location")).toBe("https://x/admin/ai?saved=1");
-    expect(await getConfig(env)).toEqual({ autopilot: true, skool_link: "https://example.com/a", track_links: true, pause_on_manual_reply: false, auto_resume_hours: 9, reply_delay_min_s: 3, reply_delay_max_s: 5 });
-    const general = await post({ section: "general", skool_link: "https://example.com/b" });
-    expect(general.headers.get("Location")).toBe("https://x/admin/settings?saved=1");
-    expect(await getConfig(env)).toEqual({ autopilot: true, skool_link: "https://example.com/b", track_links: false, pause_on_manual_reply: false, auto_resume_hours: 9, reply_delay_min_s: 3, reply_delay_max_s: 5 });
-  });
 });

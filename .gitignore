@@ -12,8 +12,6 @@
 
 # The optional AI's script. Copied from templates/ once, then yours to write. Forking to keep your own version in git?
 # Delete these two lines.
-/src/prompt.ts
-/src/knowledge.ts
 
 node_modules/
 .wrangler/

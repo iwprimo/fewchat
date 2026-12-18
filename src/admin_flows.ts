@@ -1,7 +1,7 @@
 // The Automations page and flow editor: My Automations (folders, search, trigger and state
 // filters, sort by name / runs / modified, LIVE / DRAFT / OFF, Runs, CTR, on/off switch, rename / duplicate / move /
 // delete, bulk move and delete, Trash), templates for the common Instagram automations, Basic Automations (Default
-// Reply = the AI setter, Welcome Message, Conversation Starters, Main Menu, Story Mention Reply), and the whiteboard
+// Welcome Message, Conversation Starters, Main Menu, Story Mention Reply), and the whiteboard
 // editor at /admin/flows/<id> (src/flow_editor.ts) with autosave and Publish. The reviewer login can look but not
 // change anything.
 
@@ -11,7 +11,7 @@ import { NEXT_POST, type Trigger } from "./comments";
 import * as db from "./db";
 import { EDITOR_CSS, EDITOR_JS } from "./flow_editor";
 import { saveIceBreakers, saveMenu, testCode } from "./flows";
-import { dmKeywordOwner, dmWords, editorGraph, graphStats, loadGraph, publish, sanitize, STAGES, triggerCfg, triggersOf, validate, type Graph, type Node } from "./graph";
+import { dmKeywordOwner, dmWords, editorGraph, graphStats, loadGraph, publish, sanitize, triggerCfg, triggersOf, validate, type Graph, type Node } from "./graph";
 import { fetchAccount, recentMedia, recentStories, type Media, type Story } from "./meta";
 import type { Env } from "./setter";
 import { icon } from "./theme";
@@ -269,7 +269,7 @@ export const TEMPLATES: Record<string, { name: string; emoji: string; desc: stri
         "LINK",
         [
           msg("m1", 380, 0, [{ text: "yoooo! tap below and I'll send it over 👇", buttons: [{ id: "send", title: "Send it" }] }]),
-          msg("m2", 760, 0, [{ text: "here you go 🎁", buttons: [{ id: "open", title: "Open", url: "{{SKOOL_LINK}}" }] }]),
+          msg("m2", 760, 0, [{ text: "here you go 🎁", buttons: [{ id: "open", title: "Open", url: "{{LINK}}" }] }]),
         ],
         [["trigger", "next", "m1"], ["m1", "send", "m2"]],
         "sent 📩\ncheck your DMs 👀",
@@ -286,7 +286,7 @@ export const TEMPLATES: Record<string, { name: string; emoji: string; desc: stri
         [
           msg("m1", 380, 0, [{ text: "hey! tap below for the guide 👇", buttons: [{ id: "send", title: "Send it" }] }]),
           { id: "c1", kind: "condition", x: 760, y: 0, data: { match: "all", rules: [{ field: "follows", op: "is", value: "" }] } },
-          msg("m2", 1140, -120, [{ text: "here it is 🎁", buttons: [{ id: "open", title: "Open the guide", url: "{{SKOOL_LINK}}" }] }]),
+          msg("m2", 1140, -120, [{ text: "here it is 🎁", buttons: [{ id: "open", title: "Open the guide", url: "{{LINK}}" }] }]),
           msg("m3", 1140, 200, [{ text: "follow me first so you don't miss the next one, then tap below 👇", buttons: [{ id: "done", title: "I followed" }] }]),
         ],
         [["trigger", "next", "m1"], ["m1", "send", "c1"], ["c1", "yes", "m2"], ["c1", "no", "m3"], ["m3", "done", "c1"]],
@@ -301,7 +301,7 @@ export const TEMPLATES: Record<string, { name: string; emoji: string; desc: stri
         "dm",
         "GUIDE",
         [
-          msg("m1", 380, 0, [{ text: "here's the free guide 👇", buttons: [{ id: "open", title: "Get the guide", url: "{{SKOOL_LINK}}" }] }]),
+          msg("m1", 380, 0, [{ text: "here's the free guide 👇", buttons: [{ id: "open", title: "Get the guide", url: "{{LINK}}" }] }]),
           { id: "d1", kind: "delay", x: 760, y: 0, data: { seconds: 3600 } },
           msg("m2", 1140, 0, [{ text: "did you get a chance to check it out? curious what you think" }]),
         ],
@@ -309,17 +309,17 @@ export const TEMPLATES: Record<string, { name: string; emoji: string; desc: stri
       ),
   },
   story: {
-    name: "Story reply → tag and hand to the AI",
+    name: "Story reply → ask and tag",
     emoji: "📸",
-    desc: "Thank people who reply to your Story, ask what they're after, tag them and let the AI take over.",
+    desc: "Thank people who reply to your Story, ask what they're after and tag them by their answer.",
     graph: () =>
       tg(
         "story",
         "*",
         [
           msg("m1", 380, 0, [{ text: "appreciate you 🙏 what are you working on right now?" }], ["Growing on YouTube", "AI in my business"]),
-          act("a1", 760, -60, [{ type: "add_tag", value: "youtube" }, { type: "handoff", value: "" }]),
-          act("a2", 760, 200, [{ type: "add_tag", value: "ai-business" }, { type: "handoff", value: "" }]),
+          act("a1", 760, -60, [{ type: "add_tag", value: "youtube" }]),
+          act("a2", 760, 200, [{ type: "add_tag", value: "ai-business" }]),
         ],
         [["trigger", "next", "m1"], ["m1", "m1q0", "a1"], ["m1", "m1q1", "a2"]],
       ),
@@ -327,16 +327,16 @@ export const TEMPLATES: Record<string, { name: string; emoji: string; desc: stri
   welcome: {
     name: "Welcome Message",
     emoji: "👋",
-    desc: "First DM ever and no keyword matched: say hi, sort them with quick replies, hand off to the AI.",
+    desc: "First DM ever and no keyword matched: say hi and sort them with quick replies.",
     graph: () =>
       tg(
         "welcome",
         "*",
         [
           msg("m1", 380, 0, [{ text: "hey! welcome in 👋 what are you building right now?" }], ["A YouTube channel", "An AI business", "Just looking"]),
-          act("a1", 760, -120, [{ type: "add_tag", value: "youtube" }, { type: "handoff", value: "" }]),
-          act("a2", 760, 120, [{ type: "add_tag", value: "ai-business" }, { type: "handoff", value: "" }]),
-          act("a3", 760, 360, [{ type: "handoff", value: "" }]),
+          act("a1", 760, -120, [{ type: "add_tag", value: "youtube" }]),
+          act("a2", 760, 120, [{ type: "add_tag", value: "ai-business" }]),
+          act("a3", 760, 360, [{ type: "add_tag", value: "just-looking" }]),
         ],
         [["trigger", "next", "m1"], ["m1", "m1q0", "a1"], ["m1", "m1q1", "a2"], ["m1", "m1q2", "a3"]],
       ),
@@ -538,9 +538,7 @@ async function basicTab(env: Env, who: Role): Promise<string> {
     }</div>`;
   const ice = await db.getSetting(env.DB, "ice_breakers");
   const menu = await db.getSetting(env.DB, "main_menu");
-  const ai = env.AUTOPILOT === "true";
   return `<div class="au-h"><h2>Basic</h2></div><div class="card basic">
-<div class="row"><div><b>Default Reply: the AI setter answers every other DM</b><p>${ai ? "AI replies are on: it answers within seconds." : "AI replies are off: turn them on from the AI page."}</p></div><a href="/admin/ai" class="${ai ? "live-pill" : "mc-btn"}">${ai ? "▷ Live" : "Turn on"}</a></div>
 ${basic("Welcome Message: first impression for a brand-new conversation", "Sent instantly when someone DMs you for the first time and no keyword matched.", bySource("welcome"), "welcome")}
 <div class="row"><div><b>Conversation Starters: questions people can tap before their first DM</b><p>${ice ? esc(ice.split("\n").map((l) => l.split(" > ")[0]).join(" · ")) : "Up to 4 FAQ buttons on the empty chat screen. Not shown on desktop."}</p></div>${
     who === "admin" || ice ? `<a class="${ice ? "live-pill" : "mc-btn"}" href="/admin/flows/icebreakers">${ice ? "▷ Live" : "Set Up"}</a>` : ""
@@ -635,7 +633,7 @@ async function editorPage(env: Env, who: Role, t: Trigger & { draft: string | nu
     status: statusOf(t),
     hasDraft: Boolean(t.draft),
     ro: who !== "admin",
-    link: env.SKOOL_LINK.replace(/^https?:\/\/(www\.)?/, ""),
+    link: env.LINK.replace(/^https?:\/\/(www\.)?/, ""),
     graph: await editorGraph(env.DB, t),
     // With unpublished changes waiting, the published view shows what's live, not the draft.
     published: t.draft ? await loadGraph(env.DB, t) : null,
@@ -645,7 +643,6 @@ async function editorPage(env: Env, who: Role, t: Trigger & { draft: string | nu
     stories: stories.map((s) => ({ id: s.id, at: s.timestamp ?? null, video: s.media_type === "VIDEO", img: s.thumbnail_url ?? s.media_url ?? null })),
     automations: autos.map((a) => ({ id: a.id, name: nameOf(a) })),
     tags: tags.map((r) => r.tag),
-    stages: STAGES,
   };
   const json = JSON.stringify(boot).replace(/</g, "\\u003c");
   const body = `<style>${EDITOR_CSS}</style><div class="fe" id="fe"></div><script type="application/json" id="fe-data">${json}</script><script src="/admin/flows/editor.js"></script>`;
@@ -657,15 +654,15 @@ const PROFILE = {
     title: "Conversation Starters",
     key: "ice_breakers",
     help: `Up to 4 questions shown when someone opens a chat with you for the first time (Instagram app only, not desktop).
-"Question &gt; automation name" runs that automation when tapped; a question without one goes to the AI setter.`,
+"Question &gt; automation name" runs that automation when tapped; a question without one lands in your Inbox.`,
     placeholder: "How do I join the community? &gt; join&#10;What do you teach?",
   },
   menu: {
     title: "Main Menu",
     key: "main_menu",
     help: `The menu button in every chat (Instagram app only). One item per line, 5 max: "Title &gt; automation name" runs it,
-"Title | https://..." opens a link ({{SKOOL_LINK}} works). Shows up after people refresh their inbox.`,
-    placeholder: "Join the community | {{SKOOL_LINK}}&#10;Free AI guide &gt; whop promo",
+"Title | https://..." opens a link ({{LINK}} works). Shows up after people refresh their inbox.`,
+    placeholder: "Join the community | {{LINK}}&#10;Free AI guide &gt; whop promo",
   },
 } as const;
 

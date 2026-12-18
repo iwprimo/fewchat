@@ -38,7 +38,7 @@ npm run setup -- --handle=<username> --business="<name>" --email=<email>
 
 Add `--website=<site>` and `--link=<https link>` if they gave them.
 
-A browser tab opens for Cloudflare: tell them to sign in (or create a free account) and click **Allow**. Then setup creates the database and queue, builds the tables, makes their passwords, puts FewChat live, and writes `MY-SETUP.md`. It pauses at "Waiting on the Meta app".
+A browser tab opens for Cloudflare: tell them to sign in (or create a free account) and click **Allow**. Then setup creates the database, builds the tables, makes their passwords, puts FewChat live, and writes `MY-SETUP.md`. It pauses at "Waiting on the Meta app".
 
 If it pauses earlier:
 
@@ -137,6 +137,5 @@ Then the plan: if their Cloudflare account is still on the free plan, tell them 
 ## 6. Offer the extras, one question each
 
 - **Phone alerts** (recommended): install the free ntfy app, subscribe to a long random topic, put it in `.env` as `ALERT_TOPIC=`, run `npm run setup`.
-- **AI replies (beta)**: docs/AI.md. When they say "help me write the AI script": interview them one short question at a time (what they sell, the price, what's inside, real member results, who buys), and ask them to paste 10 to 20 messages they really typed to people in their DMs. Build the voice from those messages, not from adjectives. Fill every `<<FILL: ...>>` in `src/prompt.ts` and `src/knowledge.ts`, keep the framework, objections and actions as written, then `npm run setup`. They add `ANTHROPIC_API_KEY=` to `.env` themselves.
-- **Also running Manychat on this account?** Read CLAUDE.md, "Manychat", before moving any keyword over.
+- **Also running another DM tool (Manychat or similar) on this account?** Switch its keyword automations off before turning the same keywords on here, or each comment gets two DMs.
 - **Past conversations**: `scripts/backfill.mjs` imports DM history (CLAUDE.md, Lab Notes). 90 days is plenty.

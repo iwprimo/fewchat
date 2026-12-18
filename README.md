@@ -22,7 +22,6 @@ It's open source and runs on your own Cloudflare account through Instagram's off
 - **Contacts and tags.** Everyone who messaged or commented, searchable.
 - **Metrics.** Messages, people reached, reply rate, click-through rate and your top automations.
 - **Reliable sending.** Messages queue under Instagram's hourly limit and retry, missed comments are picked up, and your phone can get an alert if something keeps failing.
-- **AI replies (beta, optional).** An assistant that answers DMs in your voice. Off by default. Everything above works without it.
 
 | Your automations | One automation, with its numbers |
 | --- | --- |
@@ -44,7 +43,7 @@ Set aside about 45 minutes. Most of it is clicking through Meta's developer site
 
 ## What it costs
 
-FewChat is free and open source. Running it takes **Cloudflare's Workers Paid plan, $5 a month**. Instagram and Meta charge nothing, and the optional AI replies cost a few cents per conversation, paid to Anthropic.
+FewChat is free and open source. Running it takes **Cloudflare's Workers Paid plan, $5 a month**. Instagram and Meta charge nothing.
 
 **A note from Jason.** In the reel where I showed FewChat, I said it was free. That was my mistake. I thought Cloudflare's free plan would be enough for smaller accounts without much traffic, and it isn't. Setting FewChat up and trying it out is free. But if you want to really use it and move your automations over from Manychat, you'll need the $5 plan.
 
@@ -97,7 +96,7 @@ Either way, you can stop at any point. Run it again and it continues where it le
 | Setup does this for you | You do this |
 | --- | --- |
 | Installs FewChat's tools | Answer three questions: your Instagram username, your name or business, a contact email |
-| Creates your database and message queue on Cloudflare | Click **Allow** when Cloudflare opens in your browser |
+| Creates your database on Cloudflare | Click **Allow** when Cloudflare opens in your browser |
 | Builds every database table | |
 | Makes your passwords and stores them safely | |
 | Puts FewChat live on your own address | |
@@ -159,7 +158,6 @@ These files are yours. Git ignores them, so updates never overwrite them and the
 | `fewchat.config.json` | Your answers: Instagram username, business name, your link |
 | `.env` | Your passwords and keys. Never share it. |
 | `MY-SETUP.md` | Your console address, your password and your Meta steps. Never share it. |
-| `src/prompt.ts`, `src/knowledge.ts` | The AI's script, if you turn the AI on |
 
 ## Getting updates
 
@@ -183,13 +181,11 @@ git pull --no-rebase
 
 Then run `npm run update` again. Git combines the two by itself and only stops at the lines that both you and the update changed, so you can pick what stays. With Claude Code or another AI agent, just ask it to "merge the latest FewChat update and keep my changes".
 
-**The AI's script stays yours.** `src/prompt.ts` and `src/knowledge.ts` were copied from `templates/` when you set up, so updates never change them. When `templates/prompt.ts` gets better, compare it with your copy and bring over what you want.
-
 ## Questions
 
 **Do I need to code?** No. Setup is one command, and automations are built by clicking in the console.
 
-**What does it cost?** $5 a month for Cloudflare's Workers Paid plan, which FewChat needs for real use. The software is free, and you can set it up and try it on Cloudflare's free plan. The optional AI replies cost a few cents per conversation, paid to Anthropic. More in [What it costs](#what-it-costs).
+**What does it cost?** $5 a month for Cloudflare's Workers Paid plan, which FewChat needs for real use. The software is free, and you can set it up and try it on Cloudflare's free plan. More in [What it costs](#what-it-costs).
 
 **Is this allowed by Instagram?** It uses only Instagram's official API, the same one other DM tools use, and follows its rules by design (see below). Staying inside them is still your responsibility.
 
@@ -201,16 +197,11 @@ Then run `npm run update` again. Git combines the two by itself and only stops a
 
 **Something isn't working.** Run `npm run check`, then see [docs/TROUBLESHOOTING.md](docs/TROUBLESHOOTING.md).
 
-## AI replies (beta)
-
-An optional assistant can answer DMs in your voice with Claude, from a script and facts you write. It's off by default, it can't be switched on until its script is written, and it's still a work in progress. How to turn it on: [docs/AI.md](docs/AI.md).
-
 ## Instagram's rules
 
 - Automated messages only go out within 24 hours of the person's last message, comment or button tap. You can always reply by hand from the Instagram app.
 - For an account you own, Meta's standard access is enough. You don't need App Review, but your Meta app has to be switched to **Live**.
 - Buttons and quick replies show in the Instagram phone app, not on desktop.
-- Some places require telling people a bot is replying. If you turn on AI replies, set `DISCLOSE` in `src/autonomy.ts` where that applies to you.
 - Photos, voice notes and videos are fetched when you look at them and never stored, in line with Meta's Platform Terms.
 
 ## For developers
@@ -223,7 +214,7 @@ npx wrangler tail   # live logs
 node scripts/fc.mjs # manage automations from the terminal (list, copy to your next post, publish, on/off, stats, broadcasts)
 ```
 
-`wrangler.jsonc` and `src/brand.ts` are built from `templates/` and `fewchat.config.json` by `npm run setup` (and on `npm install`), and are git-ignored, as are `src/prompt.ts` and `src/knowledge.ts`. Forking to keep your own version in git? Delete those lines from `.gitignore`. [CLAUDE.md](CLAUDE.md) explains how the code is laid out.
+`wrangler.jsonc` and `src/brand.ts` are built from `templates/` and `fewchat.config.json` by `npm run setup` (and on `npm install`), and are git-ignored. Forking to keep your own version in git? Delete those lines from `.gitignore`. [CLAUDE.md](CLAUDE.md) explains how the code is laid out.
 
 Issues and pull requests are welcome. When you report a problem, include what `npm run check` prints. Never post your `.env` or `MY-SETUP.md`.
 

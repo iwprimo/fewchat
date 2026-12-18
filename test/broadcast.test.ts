@@ -12,17 +12,9 @@ const NOW = Date.UTC(2026, 10, 27, 4, 0);
 function makeEnv(): Env {
   return {
     DB: makeD1(),
-    ANTHROPIC_API_KEY: "test",
-    MANYCHAT_API_KEY: "",
-    INBOUND_SECRET: "s",
     ADMIN_PASSWORD: "pw",
     REVIEW_PASSWORD: "rv",
-    AI: {} as Ai,
-    SKOOL_LINK: "https://www.skool.com/x/about",
-    AUTOPILOT: "false",
-    REPLY_DELAY_MIN_S: "60",
-    REPLY_DELAY_MAX_S: "240",
-    TRANSPORT: "meta",
+    LINK: "https://www.skool.com/x/about",
     META_IG_APP_ID: "1",
     META_APP_SECRET: "appsecret",
     META_VERIFY_TOKEN: "vt",

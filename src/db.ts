@@ -17,7 +17,6 @@ export interface Lead {
   followup_due_at: number | null;
   disclosed_at: number | null;
   drafting_until: number | null;
-  ai_on?: number; // 1 = the AI runs here even with the master switch off (migrations/ai_test.sql)
   members?: string | null; // group chats: JSON [{id, username}] of everyone but you (migrations/groups.sql)
 }
 
@@ -50,7 +49,7 @@ export interface Draft {
 
 export const WINDOW_MS = 24 * 60 * 60 * 1000;
 
-// Group chats are leads `g:<Instagram thread id>` (src/sync.ts). The AI never answers one, and the Send API can't reach one.
+// Group chats are leads `g:<Instagram thread id>` (src/sync.ts). The Send API can't reach one.
 export const isGroup = (subscriberId: string) => subscriberId.startsWith("g:");
 
 // A thread's newest-message pointer after messages moved in or out of it (the trigger in migrations/inbox.sql only sees inserts).
@@ -72,20 +71,16 @@ export const isTest = (text: string) => /\bsettertest\b/i.test(text);
 // Returns false when this message was already recorded (webhook retry, or the other pipe got it first).
 export async function recordInbound(
   db: D1Database,
-  m: { subscriber_id: string; username: string | null; first_name: string | null; text: string; mid?: string; mc_id?: string; pending?: string },
+  m: { subscriber_id: string; username: string | null; first_name: string | null; text: string; mid?: string; pending?: string },
   now: number,
 ): Promise<boolean> {
-  // Accounts with a role on the app get each DM down both pipes (Meta webhook and Manychat). Same lead, same
-  // text, one side without a mid = one message.
+  // The webhook and the DM sync can both deliver a DM. Same lead, same text, one side without a mid = one message.
   const dup = await db
     .prepare(`SELECT id, mid FROM messages WHERE subscriber_id = ?1 AND role = 'lead' AND text = ?2 AND created_at > ?3 ORDER BY id DESC LIMIT 1`)
     .bind(m.subscriber_id, m.text, now - DUP_MS)
     .first<{ id: number; mid: string | null }>();
   if (dup && (!m.mid || !dup.mid)) {
-    await db.batch([
-      db.prepare(`UPDATE messages SET mid = COALESCE(mid, ?2), mkey = COALESCE(mkey, ?3) WHERE id = ?1`).bind(dup.id, m.mid ?? null, midKey(m.mid)),
-      db.prepare(`UPDATE leads SET mc_id = COALESCE(?2, mc_id) WHERE subscriber_id = ?1`).bind(m.subscriber_id, m.mc_id ?? null),
-    ]);
+    await db.prepare(`UPDATE messages SET mid = COALESCE(mid, ?2), mkey = COALESCE(mkey, ?3) WHERE id = ?1`).bind(dup.id, m.mid ?? null, midKey(m.mid)).run();
     return false;
   }
   // The key too, and not when it's already there: while an install moves between logins the same message can come
@@ -101,17 +96,16 @@ export async function recordInbound(
   await db.batch([
     db
       .prepare(
-        `INSERT INTO leads (subscriber_id, username, first_name, last_inbound_at, created_at, test, mc_id) VALUES (?1, ?2, ?3, ?4, ?4, ?5, ?6)
+        `INSERT INTO leads (subscriber_id, username, first_name, last_inbound_at, created_at, test) VALUES (?1, ?2, ?3, ?4, ?4, ?5)
          ON CONFLICT (subscriber_id) DO UPDATE SET
            username = COALESCE(excluded.username, username),
-           mc_id = COALESCE(excluded.mc_id, mc_id),
            name_key = CASE WHEN excluded.first_name IS NOT first_name AND excluded.first_name IS NOT NULL THEN NULL ELSE name_key END,
            first_name = COALESCE(excluded.first_name, first_name),
            last_inbound_at = excluded.last_inbound_at,
            test = MAX(test, excluded.test),
            status = CASE WHEN status = 'done' THEN 'active' ELSE status END`, // a closed lead who writes again is live again
       )
-      .bind(m.subscriber_id, m.username, m.first_name, now, isTest(m.text) ? 1 : 0, m.mc_id ?? null),
+      .bind(m.subscriber_id, m.username, m.first_name, now, isTest(m.text) ? 1 : 0),
     // The lead said more, so any draft still waiting answers a stale thread.
     db.prepare(`UPDATE drafts SET status = 'superseded' WHERE subscriber_id = ?1 AND status = 'pending'`).bind(m.subscriber_id),
   ]);
@@ -190,24 +184,6 @@ export const leadSpokeLast = (l: string) => {
     AND NOT EXISTS (SELECT 1 FROM drafts h WHERE h.subscriber_id = b.subscriber_id AND h.action = 'handoff' AND h.status = 'sent'
       AND h.after_message_id = ${last} AND instr(h.bubbles, json_quote(b.text)) > 0)))`;
 };
-
-// Active leads whose thread ends on an unanswered lead message with no draft yet, quiet for `quietMs`,
-// still inside the 24h window. A handoff doesn't count as an answer: a lead with one is active again only after a resume.
-export async function leadsNeedingDraft(db: D1Database, now: number, quietMs: number, onlyAiOn = false): Promise<Lead[]> {
-  const { results } = await db
-    .prepare(
-      `SELECT l.* FROM leads l
-       WHERE l.status = 'active'${onlyAiOn ? " AND l.ai_on = 1" : ""}
-         AND l.last_inbound_at <= ?1 AND l.last_inbound_at > ?2
-         AND ${leadSpokeLast("l")}
-         AND NOT EXISTS (SELECT 1 FROM lead_tags WHERE subscriber_id = l.subscriber_id AND tag = 'friend')
-         AND (SELECT MAX(id) FROM messages WHERE subscriber_id = l.subscriber_id AND role = 'lead')
-             > COALESCE((SELECT MAX(after_message_id) FROM drafts WHERE subscriber_id = l.subscriber_id AND status != 'superseded' AND action != 'handoff'), 0)`,
-    )
-    .bind(now - quietMs, now - WINDOW_MS)
-    .all<Lead>();
-  return results;
-}
 
 export async function history(db: D1Database, subscriberId: string, limit = 40): Promise<Message[]> {
   const { results } = await db

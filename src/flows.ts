@@ -1,17 +1,16 @@
 // Automations on the Instagram API: comment / DM / story keywords, story mentions, a welcome message
 // for new conversations, ice breakers and the main menu. Each automation is a node graph (src/graph.ts) walked here:
 // Send Message nodes send (buttons and quick replies each branch to their own next node when tapped), Smart Delays
-// wait for the cron in flow_runs, Conditions and Randomizers pick a branch, Actions tag / stage / pause the lead or
-// hand them to the AI setter, which ends the flow. These send instantly, outside the approval queue: the owner wrote
-// them. Whatever a flow sends lands in the thread, so the AI setter sees it and only drafts once the lead says
-// something the flow didn't answer.
+// wait for the cron in flow_runs, Conditions and Randomizers pick a branch, Actions tag the lead or start another
+// automation. These send instantly: the owner wrote them. Whatever a flow sends lands in the thread, and anything the
+// flow didn't answer waits in the Inbox for the owner.
 
 import { markOutgoing } from "./autonomy";
 import { isJust, matches, type Trigger } from "./comments";
 import * as db from "./db";
 import { DB_BLIP, logError } from "./health";
 import { findByName, loadGraph, moreOf, publish, triggersOf, type ActionItem, type Bubble, type Graph, type MessageData, type Node, type QuickReply, type Rule, type Variant } from "./graph";
-import { fillLink } from "./manychat";
+import { fillLink } from "./links";
 import { fetchProfile, graph, messagingOf, metaHeld, metaHeldUntil, midKey, RATE_LIMITED, senderAction, subscribe, type MetaEvent, type Routed } from "./meta";
 import { pace, type Env } from "./setter";
 
@@ -20,7 +19,7 @@ const WALK_SLEEP_MS = 20_000; // pauses + typing one walk may spend; the sends t
 
 // How long the typing dots show before a flow message: far faster than a person (a whole automation has to fit in one
 // walk), but still in step with its length, so a one-liner pops out and a paragraph takes a moment. 18ms a character,
-// 0.7s to 2.5s, never the same twice. (The AI setter's replies keep the slower, human typingMs.)
+// 0.7s to 2.5s, never the same twice.
 export function flowTypingMs(text: string, rand = Math.random()): number {
   return Math.round(Math.min(2500, Math.max(700, text.length * 18)) * (0.85 + rand * 0.3));
 }
@@ -46,7 +45,7 @@ export interface FlowSend {
 }
 
 type Recipient = { id: string } | { comment_id: string };
-type FlowEnv = Pick<Env, "DB" | "SKOOL_LINK">;
+type FlowEnv = Pick<Env, "DB" | "LINK">;
 
 // What parseWebhook flattens away: the raw text (story replies get a prefix there), quick-reply payloads, and
 // whether it was a story reply (and to which story) or a story mention. Keyed by mid.
@@ -168,7 +167,7 @@ export function buildMessage(
   }
   const quick = qrs.map((q) => ({ title: q.title, payload: `q:${sendId}:${q.id}` }));
   const url = Object.values(urls)[0] ?? null;
-  // What the thread (and so the AI) sees: the text plus the buttons it came with.
+  // What the thread shows: the text plus the buttons it came with.
   const shown = (extra: string[]) => (extra.length ? `${text}\n[buttons: ${extra.join(" | ")}]` : text);
   if (buttons.length) {
     for (const q of quick.slice(0, 3 - buttons.length)) {
@@ -213,7 +212,7 @@ export async function sendFlowMessage(
     .bind(triggerId, nodeId, part, leadId, now)
     .first<{ id: number }>();
   const sendId = row!.id;
-  const built = buildMessage(b, qrs, sendId, env.SKOOL_LINK);
+  const built = buildMessage(b, qrs, sendId, env.LINK);
   const fail = (e: unknown) => env.DB.prepare(`UPDATE flow_sends SET status = 'failed', error = ?2 WHERE id = ?1`).bind(sendId, String(e)).run();
   let res: { recipient_id?: string; message_id: string };
   let text = built.text;
@@ -230,7 +229,7 @@ export async function sendFlowMessage(
       await fail(e);
       throw e;
     }
-    const [plain] = fillLink([[b.text, ...Object.values(built.urls)].filter(Boolean).join("\n")], env.SKOOL_LINK);
+    const [plain] = fillLink([[b.text, ...Object.values(built.urls)].filter(Boolean).join("\n")], env.LINK);
     await markOutgoing(env.DB, leadId, [plain], now);
     try {
       res = await post(token, recipient, { text: plain });
@@ -320,17 +319,11 @@ async function check(run: Run, r: Rule): Promise<boolean> {
     case "tag":
       yes = Boolean(await d.prepare(`SELECT 1 FROM lead_tags WHERE subscriber_id = ?1 AND lower(tag) = lower(?2)`).bind(run.lead, r.value.trim()).first());
       break;
-    case "stage":
-      yes = (await db.getLead(d, run.lead))?.stage === r.value;
-      break;
     case "keyword":
       yes = matches(r.value, run.text ?? (await lastLeadText(d, run.lead)));
       break;
     case "follows":
       yes = await follows(run.token, run.lead);
-      break;
-    case "paused":
-      yes = (await db.getLead(d, run.lead))?.status === "paused";
       break;
   }
   return r.op === "not" ? !yes : yes;
@@ -425,15 +418,7 @@ async function step(run: Run, n: Node): Promise<string | null> {
         const v = a.value.trim();
         if (a.type === "add_tag" && v) await d.prepare(`INSERT OR IGNORE INTO lead_tags (subscriber_id, tag, created_at) VALUES (?1, ?2, ?3)`).bind(run.lead, v, run.now).run();
         if (a.type === "remove_tag") await d.prepare(`DELETE FROM lead_tags WHERE subscriber_id = ?1 AND lower(tag) = lower(?2)`).bind(run.lead, v).run();
-        if (a.type === "set_stage" && v) await d.prepare(`UPDATE leads SET stage = ?2 WHERE subscriber_id = ?1`).bind(run.lead, v).run();
-        if (a.type === "pause_ai") await db.setLeadStatus(d, run.lead, "paused", "admin");
-        if (a.type === "resume_ai") await db.setLeadStatus(d, run.lead, "active");
         if (a.type === "start_automation" && Number(v)) await startFlow(run.env, run.token, Number(v), run.lead, run.now);
-        // The AI setter takes it from here: make sure it's on for them, and the flow ends.
-        if (a.type === "handoff") {
-          await d.prepare(`UPDATE leads SET status = 'active', paused_reason = NULL, paused_at = NULL WHERE subscriber_id = ?1 AND status = 'paused'`).bind(run.lead).run();
-          return null;
-        }
       }
       return target(run.g, n.id, "next");
     }
@@ -481,7 +466,7 @@ const makeRun = async (env: FlowEnv, token: string, t: Trigger, lead: string, no
   ...extra,
 });
 
-// One run per person per automation (a second keyword DM from the same lead goes to the AI instead); a run that
+// One run per person per automation (a second keyword DM from the same lead just lands in the Inbox); a run that
 // failed before it got anywhere can be retried, and so can one still "sending" long after any walk would have
 // finished: the database restarted under it (see STALE_MS).
 // `via` = which of the automation's triggers started it (graph.ts ExtraTrigger ids, "main"), null when nothing did.
@@ -526,7 +511,7 @@ export async function startCommentFlow(env: FlowEnv, token: string, t: Trigger, 
 }
 
 // A button or quick-reply tap. False = nothing to do (unknown payload, a button already tapped, nothing connected
-// to it): the tap stays in the thread as a lead message and the AI answers it.
+// to it): the tap stays in the thread as a lead message for the owner.
 export async function handleTap(env: FlowEnv, token: string, leadId: string, payload: string, now: number): Promise<boolean> {
   const go = payload.match(/^go:(\d+)$/);
   if (go) return startFlow(env, token, Number(go[1]), leadId, now);
@@ -730,7 +715,7 @@ export async function flowClick(env: Env, id: number, button: string | null, now
 }
 
 // Ice breakers (Conversation Starters): up to 4 questions on the empty-chat screen of someone who has never
-// messaged. "Question > automation" runs that automation when tapped; without a target the AI answers the question.
+// messaged. "Question > automation" runs that automation when tapped; without a target the question lands in the Inbox.
 export async function saveIceBreakers(env: Env, token: string, lines: string): Promise<void> {
   const items = lines
     .split(/\r?\n/)
@@ -770,7 +755,7 @@ export async function saveMenu(env: Env, token: string, lines: string): Promise<
     const ctas = await Promise.all(
       rows.map(async (l) => {
         const [title, url] = l.split(/\s*\|\s*/, 2);
-        if (url) return { type: "web_url", title, url: fillLink([url], env.SKOOL_LINK)[0] };
+        if (url) return { type: "web_url", title, url: fillLink([url], env.LINK)[0] };
         const [label, target] = l.split(/\s*>\s*/, 2);
         const id = target ? await findByName(env.DB, target) : 0;
         return { type: "postback", title: label, payload: id ? `go:${id}` : "menu" };

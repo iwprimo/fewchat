@@ -1,8 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { makeD1 } from "./d1shim";
 
-vi.mock("../src/brain", async (orig) => ({ ...(await orig<typeof import("../src/brain")>()), decide: vi.fn() }));
-
 import { applyUpdate, MEDIA_TTL_MS, partsFromApi, resolveThread, splitText, threadLink, type MediaRow } from "../src/attachments";
 import * as db from "../src/db";
 import worker from "../src/index";
@@ -20,17 +18,9 @@ const ctx = { waitUntil: () => {}, passThroughOnException: () => {} } as unknown
 function makeEnv(): Env {
   return {
     DB: makeD1(),
-    AI: {} as Ai,
-    ANTHROPIC_API_KEY: "test",
-    MANYCHAT_API_KEY: "",
-    INBOUND_SECRET: "s",
     ADMIN_PASSWORD: "pw",
     REVIEW_PASSWORD: "rv",
-    SKOOL_LINK: "https://www.skool.com/your-community/about",
-    AUTOPILOT: "false",
-    REPLY_DELAY_MIN_S: "2",
-    REPLY_DELAY_MAX_S: "5",
-    TRANSPORT: "meta",
+    LINK: "https://www.skool.com/your-community/about",
     META_IG_APP_ID: "100000000000001",
     META_APP_SECRET: "appsecret",
     META_VERIFY_TOKEN: "vt",
@@ -185,7 +175,7 @@ describe("updates on stored rows", () => {
     await postHook(env, inbound({ mid: "mid.web1", attachments: [{ type: "ig_reel", payload: { url: CDN, title: "cap", reel_video_id: "9" } }] }));
     await postHook(env, hook([{ sender: { id: LEAD }, recipient: { id: ME }, timestamp: T0, reaction: { mid: "mid.web1", action: "react", emoji: "\u{1F602}" } }]));
     const row = await env.DB.prepare(`SELECT text, attachments, reactions FROM messages WHERE mid = 'mid.web1'`).first<MediaRow>();
-    expect(row!.text).toBe(`[shared a reel] (caption: "cap")`); // the setter reads the caption
+    expect(row!.text).toBe("[shared a reel]");
     expect(JSON.parse(row!.attachments!)).toEqual([{ type: "reel", url: CDN, id: "9", title: "cap" }]);
     expect(JSON.parse(row!.reactions!)).toEqual({ lead: "\u{1F602}" });
   });

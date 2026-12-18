@@ -46,7 +46,6 @@ const HELP: [q: string, a: string][] = [
     "A comment got no DM. What happened?",
     "Each person gets one DM per automation, so a second comment is skipped. Instagram also caps private replies per hour: past the cap they wait in a queue and go out as room opens. Failures show under Delivery problems on Home.",
   ],
-  ["Where did the AI switch go?", "The AI setter has its own page now. Turn it on or off there, per account, or from any thread in the Inbox for just that conversation."],
 ];
 
 export async function helpPage(env: Env, who: Role): Promise<Response> {

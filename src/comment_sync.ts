@@ -62,7 +62,7 @@ export async function syncComments(env: Env, now: number): Promise<number> {
         if (!c.from?.id || !c.text || c.from.id === me) continue; // our own public replies
         const seen = await env.DB.prepare(`SELECT 1 FROM comments WHERE comment_id = ?1`).bind(c.id).first();
         if (seen) continue;
-        await handleComment(env.DB, token, env.SKOOL_LINK, { comment_id: c.id, lead_id: c.from.id, username: c.from.username ?? null, media_id: mediaId, text: c.text }, now);
+        await handleComment(env.DB, token, env.LINK, { comment_id: c.id, lead_id: c.from.id, username: c.from.username ?? null, media_id: mediaId, text: c.text }, now);
         handled++;
       }
       url = !older && res.paging?.next ? res.paging.next.replace(/^https:\/\/graph\.instagram\.com\/v[\d.]+/, "") : null;

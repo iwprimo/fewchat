@@ -139,7 +139,7 @@ async function sentLastHour(db: D1Database, now: number): Promise<number> {
 // A comment is saved as 'new' and only becomes 'ignored' once nothing matched it. If the database restarts in between
 // (Cloudflare resets it when a query runs out of CPU), it stays 'new' and drainComments finishes it: Instagram's retry
 // and the backfill would both find it saved and skip it.
-export async function handleComment(db: D1Database, token: string | null, skoolLink: string, c: MetaComment, now: number): Promise<void> {
+export async function handleComment(db: D1Database, token: string | null, link: string, c: MetaComment, now: number): Promise<void> {
   const ins = await db
     .prepare(
       `INSERT OR IGNORE INTO comments (comment_id, subscriber_id, username, media_id, text, status, created_at)
@@ -148,10 +148,10 @@ export async function handleComment(db: D1Database, token: string | null, skoolL
     .bind(c.comment_id, c.lead_id, c.username, c.media_id, c.text, now)
     .run();
   if (!ins.meta.changes) return; // webhook retry, or the backfill already saw it
-  await matchComment(db, token, skoolLink, c, now);
+  await matchComment(db, token, link, c, now);
 }
 
-async function matchComment(db: D1Database, token: string | null, skoolLink: string, c: MetaComment, now: number): Promise<void> {
+async function matchComment(db: D1Database, token: string | null, link: string, c: MetaComment, now: number): Promise<void> {
   await lockNextPost(db, token, now, c.media_id).catch((e) => logError(db, "next post lock", c.media_id, e, now));
   const trigger = await findTrigger(db, c);
   if (!trigger) {
@@ -162,11 +162,11 @@ async function matchComment(db: D1Database, token: string | null, skoolLink: str
     await db.prepare(`UPDATE comments SET status = 'queued', trigger_id = ?2, retry_at = ?3 WHERE comment_id = ?1`).bind(c.comment_id, trigger.id, now).run();
     return;
   }
-  await sendCommentDm(db, token, skoolLink, c, trigger, now, now);
+  await sendCommentDm(db, token, link, c, trigger, now, now);
 }
 
 // The private reply (and the public one) for a matched comment. `at` = when the comment came in.
-async function sendCommentDm(db: D1Database, token: string | null, skoolLink: string, c: MetaComment, trigger: Trigger, at: number, now: number): Promise<void> {
+async function sendCommentDm(db: D1Database, token: string | null, link: string, c: MetaComment, trigger: Trigger, at: number, now: number): Promise<void> {
   // One DM per person per trigger, so a lead commenting the keyword twice isn't spammed.
   const repeat = await db
     .prepare(`SELECT 1 FROM comments WHERE subscriber_id = ?1 AND trigger_id = ?2 AND status = 'sent' AND comment_id != ?3`)
@@ -181,7 +181,7 @@ async function sendCommentDm(db: D1Database, token: string | null, skoolLink: st
     if (!token) throw new Error("instagram not connected: open /auth/start");
     // The flow's first message is the private reply (buttons and quick replies ride along, see flows.ts). Only a
     // tap or a reply opens the 24h window, so the rest of the flow waits for that.
-    const sent = await startCommentFlow({ DB: db, SKOOL_LINK: skoolLink }, token, trigger, c.comment_id, c.lead_id, c.text, now);
+    const sent = await startCommentFlow({ DB: db, LINK: link }, token, trigger, c.comment_id, c.lead_id, c.text, now);
     if (!sent) {
       await db.prepare(`UPDATE comments SET status = 'repeat', trigger_id = ?2 WHERE comment_id = ?1`).bind(c.comment_id, trigger.id).run();
       return;
@@ -346,7 +346,7 @@ export async function tellBacklog(env: Env, token: string | null, now: number, r
 
 // Cron: send queued private replies, oldest first, inside what's left of the hour's budget (at most 40 a minute so a
 // backlog drains steadily instead of in one burst). Past the 7-day window they expire.
-export async function drainComments(db: D1Database, token: string | null, skoolLink: string, now: number): Promise<number> {
+export async function drainComments(db: D1Database, token: string | null, link: string, now: number): Promise<number> {
   await db.prepare(`UPDATE comments SET status = 'expired' WHERE status IN ('queued', 'new') AND created_at < ?1`).bind(now - REPLY_WINDOW_MS).run();
   // Comments a database restart cut off before they were matched (see handleComment). Not the last 90 s: their webhook
   // may still be running.
@@ -354,7 +354,7 @@ export async function drainComments(db: D1Database, token: string | null, skoolL
     .prepare(`SELECT comment_id, subscriber_id, username, media_id, text FROM comments WHERE status = 'new' AND created_at < ?1 ORDER BY created_at LIMIT 20`)
     .bind(now - 90_000)
     .all<{ comment_id: string; subscriber_id: string; username: string | null; media_id: string | null; text: string }>();
-  for (const r of cut) await matchComment(db, token, skoolLink, { comment_id: r.comment_id, lead_id: r.subscriber_id, username: r.username, media_id: r.media_id, text: r.text }, now);
+  for (const r of cut) await matchComment(db, token, link, { comment_id: r.comment_id, lead_id: r.subscriber_id, username: r.username, media_id: r.media_id, text: r.text }, now);
   await tellRefused(db, token, now).catch((e) => logError(db, "refused comment reply", null, e, now));
   const room = Math.min(40, HOURLY_BUDGET - (await countSentLastHour(db, now)));
   if (room <= 0) return 0;
@@ -379,7 +379,7 @@ export async function drainComments(db: D1Database, token: string | null, skoolL
       continue;
     }
     const c: MetaComment = { comment_id: r.comment_id, lead_id: r.subscriber_id, username: r.username, media_id: r.media_id, text: r.text };
-    await sendCommentDm(db, token, skoolLink, c, trigger, r.created_at, now);
+    await sendCommentDm(db, token, link, c, trigger, r.created_at, now);
   }
   return results.length;
 }

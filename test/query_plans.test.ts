@@ -4,12 +4,10 @@
 // none of the index choices that read whole tables that day. migrations/read_indexes.sql holds the indexes.
 import { describe, expect, it, vi } from "vitest";
 import { makeD1 } from "./d1shim";
-import { leadsNeedingFollowUp, resumeManualPauses } from "../src/autonomy";
 import { runBroadcasts } from "../src/broadcast";
 import * as db from "../src/db";
 import { handleRead } from "../src/flows";
 import { graphStats } from "../src/graph";
-import { learnFromHandoffs } from "../src/learn";
 import worker from "../src/index";
 import type { Env } from "../src/setter";
 
@@ -42,34 +40,10 @@ async function problems(d1: D1Database, statements: string[]): Promise<string[]>
 }
 
 function env(DB: D1Database): Env {
-  return { DB, ADMIN_PASSWORD: "pw", REVIEW_PASSWORD: "rv", AUTOPILOT: "false", TRANSPORT: "meta", SKOOL_LINK: "https://x" } as Env;
+  return { DB, ADMIN_PASSWORD: "pw", REVIEW_PASSWORD: "rv", LINK: "https://x" } as unknown as Env;
 }
 
 describe("hot queries stay on indexes", () => {
-  it("setter drafts and the health check's waiting count", async () => {
-    const { d1, spy, sql } = recording();
-    await db.leadsNeedingDraft(spy, NOW, 45_000, false);
-    await db.leadsNeedingDraft(spy, NOW, 45_000, true);
-    expect(await problems(d1, sql)).toEqual([]);
-  });
-
-  it("handoffs waiting to be learned from", async () => {
-    const { d1, spy, sql } = recording();
-    await d1.prepare(`INSERT INTO leads (subscriber_id, created_at) VALUES ('1', ?1)`).bind(NOW).run();
-    await d1.prepare(`INSERT INTO drafts (subscriber_id, after_message_id, action, bubbles, status, created_at) VALUES ('1', 0, 'handoff', '[]', 'sent', ?1)`).bind(NOW - 60_000).run();
-    await learnFromHandoffs(env(spy), NOW, async () => []);
-    expect(sql.some((s) => s.includes("SELECT MIN(created_at) AS at FROM drafts"))).toBe(true); // the per-handoff lookups ran
-    expect(sql.some((s) => s.includes("d.learned_at IS NULL"))).toBe(true);
-    expect(await problems(d1, sql)).toEqual([]);
-  });
-
-  it("follow-ups and auto-resume", async () => {
-    const { d1, spy, sql } = recording();
-    await leadsNeedingFollowUp(spy, NOW, false);
-    await resumeManualPauses(spy, NOW);
-    expect(sql.some((s) => s.includes("paused_reason = 'manual_reply' AND paused_at"))).toBe(true);
-    expect(await problems(d1, sql)).toEqual([]);
-  });
 
   it("an echo claiming our own unmatched bubble", async () => {
     const { d1, spy, sql } = recording();

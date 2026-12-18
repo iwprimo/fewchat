@@ -1,6 +1,6 @@
 // Home: how the DMs are doing. Messages in and out per day, who's new, and what people did with the automation DMs
-// (opened, tapped, clicked a link, replied), for a range and against the range before it. Nothing here is about the AI
-// setter: that has its own page (src/dashboard.ts aiPage). The reviewer login sees test threads only.
+// (opened, tapped, clicked a link, replied), for a range and against the range before it. The reviewer login sees
+// test threads only.
 //
 // Days are the viewer's own: the browser leaves its UTC offset in a `tz` cookie (theme.ts HEAD) and a range is whole
 // local days ending today, so "7 days" is today plus the six before it and the chart's buckets match the calendar.

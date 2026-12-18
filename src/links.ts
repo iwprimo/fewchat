@@ -1,7 +1,6 @@
-// Link click tracking: with track_links on, {{SKOOL_LINK}} goes out as <worker>/l/<code>. Opening it logs the click
-// against the lead and 302s to the real Skool link.
+// Link click tracking: with track_links on, {{LINK}} goes out as <worker>/l/<code>. Opening it logs the click
+// against the lead and 302s to the real link.
 
-import { fillLink } from "./manychat";
 import { getConfig } from "./settings";
 import type { Env } from "./setter";
 
@@ -61,6 +60,11 @@ export function liveMagnets(db: D1Database): Promise<Magnet[]> {
 
 // fillLink, routed through /l/<code> when tracking is on. {{GUIDE_LINK}} becomes their lead magnet's link(s),
 // {{GUIDE_LINK:<id>}} that live automation's.
+// {{LINK}} in each bubble becomes the link.
+export function fillLink(bubbles: string[], link: string): string[] {
+  return bubbles.map((b) => b.replaceAll("{{LINK}}", link));
+}
+
 export async function fillTracked(env: Env, subscriberId: string, bubbles: string[], now: number): Promise<string[]> {
   if (bubbles.some((b) => b.includes("{{GUIDE_LINK"))) {
     const own = await leadMagnet(env.DB, subscriberId);
@@ -68,16 +72,15 @@ export async function fillTracked(env: Env, subscriberId: string, bubbles: strin
     const guide = (id?: string) => (id ? live.find((m) => m.id === Number(id)) : own)?.urls.join("\n") ?? "";
     bubbles = bubbles.map((b) => b.replace(/\{\{GUIDE_LINK(?::(\d+))?\}\}/g, (_, id) => guide(id)).trim()).filter(Boolean);
   }
-  if (!bubbles.some((b) => b.includes("{{SKOOL_LINK}}"))) return bubbles;
+  if (!bubbles.some((b) => b.includes("{{LINK}}"))) return bubbles;
   const c = await getConfig(env);
-  return fillLink(bubbles, c.track_links ? await trackedLink(env.DB, subscriberId, c.skool_link, now) : c.skool_link);
+  return fillLink(bubbles, c.track_links ? await trackedLink(env.DB, subscriberId, c.link, now) : c.link);
 }
 
 export async function handleClick(req: Request, env: Env, code: string, now: number): Promise<Response> {
   const link = await env.DB.prepare(`SELECT * FROM links WHERE code = ?1`).bind(code).first<{ code: string; subscriber_id: string; url: string }>();
-  if (!link) return Response.redirect((await getConfig(env)).skool_link, 302);
+  if (!link) return Response.redirect((await getConfig(env)).link, 302);
   if (!CRAWLER.test(req.headers.get("User-Agent") ?? "")) {
-    // Where they opened it: matched against the city Skool records when someone joins (src/joins.ts).
     const cf = (req as Request & { cf?: { country?: string; city?: string } }).cf;
     await env.DB.prepare(`INSERT INTO clicks (code, subscriber_id, created_at, country, city) VALUES (?1, ?2, ?3, ?4, ?5)`)
       .bind(code, link.subscriber_id, now, cf?.country ?? null, cf?.city ?? null)

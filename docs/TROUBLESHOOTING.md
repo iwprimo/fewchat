@@ -106,15 +106,7 @@ To redo your answers: delete `fewchat.config.json` and run `npm run setup`.
 To remove FewChat from Cloudflare completely (this deletes your conversations and automations for good), run these in order. Replace `fewchat` if you chose another name:
 
 ```bash
-npx wrangler queues consumer remove fewchat-send fewchat
-```
-
-```bash
 npx wrangler delete --name fewchat
-```
-
-```bash
-npx wrangler queues delete fewchat-send
 ```
 
 ```bash

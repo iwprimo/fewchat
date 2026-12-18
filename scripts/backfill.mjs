@@ -1,6 +1,6 @@
 // One-off history import from the Instagram API into D1: every DM conversation (all messages) and every comment
 // on every post. Writes SQL files; it never touches D1 itself. Run:
-//   IG_TOKEN=... [SKOOL_GROUP=<slug>] node scripts/backfill.mjs <out dir> [--since=<ISO date>]
+//   IG_TOKEN=... [LINK_MATCH=<part of your link>] node scripts/backfill.mjs <out dir> [--since=<ISO date>]
 // --since: only conversations active since then (whole threads), no comments. For a quick first look.
 // Each API page is written to its own numbered .sql file as soon as it's fetched, with a checkpoint in state.json,
 // so a run that gets killed picks up where it stopped when started again with the same <out dir>.
@@ -10,7 +10,7 @@
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 
 const G = "https://graph.instagram.com/v26.0";
-const SKOOL = process.env.SKOOL_GROUP ? `skool.com/${process.env.SKOOL_GROUP}` : null; // marks threads that got the link
+const LINK_MATCH = process.env.LINK_MATCH || null; // marks threads that got the link
 const [out] = process.argv.slice(2);
 const sinceArg = process.argv.find((a) => a.startsWith("--since="));
 const since = sinceArg ? Date.parse(sinceArg.slice(8)) : null;
@@ -78,7 +78,7 @@ while (st.phase === "dm" && st.next) {
     msgs.sort((a, b) => ms(a.created_time) - ms(b.created_time)); // ids order the thread, so insert oldest first
     const leadMsgs = msgs.filter((m) => m.from?.id !== ME);
     const lastInbound = leadMsgs.length ? ms(leadMsgs.at(-1).created_time) : null;
-    const linkSent = Boolean(SKOOL) && msgs.some((m) => m.from?.id === ME && (m.message ?? "").includes(SKOOL));
+    const linkSent = Boolean(LINK_MATCH) && msgs.some((m) => m.from?.id === ME && (m.message ?? "").includes(LINK_MATCH));
     stats.leads++;
     if (linkSent) stats.link_sent++;
     sql.push(

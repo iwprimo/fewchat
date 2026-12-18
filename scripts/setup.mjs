@@ -8,7 +8,6 @@
 // What is yours lives in files git never touches, so updating never fights with your settings:
 //   fewchat.config.json            your answers (handle, business, link) and the ids setup collected
 //   .env                           your passwords and keys
-//   src/prompt.ts, src/knowledge.ts  the optional AI's script, once you write it
 // wrangler.jsonc and src/brand.ts are built from templates/ and fewchat.config.json every time this runs.
 //
 // It needs nothing but Node: no extra packages, and it runs the same on Mac, Windows and Linux.
@@ -127,8 +126,6 @@ const BLANK = {
   contact_email: "",
   website: "",
   link: "",
-  community_name: "",
-  skool_slugs: [],
   worker_name: "fewchat",
   cloudflare_account_id: "",
   database_id: "",
@@ -153,14 +150,12 @@ function adopt() {
   c.cloudflare_account_id = fromW("account_id");
   c.database_id = fromW("database_id");
   c.instagram_app_id = fromW("META_IG_APP_ID");
-  c.link = fromW("SKOOL_LINK");
+  c.link = fromW("LINK");
   c.url = fromB("ORIGIN");
   c.instagram_handle = fromB("IG_HANDLE");
   c.business_name = fromB("BUSINESS");
   c.website = fromB("SITE");
   c.contact_email = fromB("CONTACT_EMAIL");
-  c.community_name = fromB("COMMUNITY");
-  c.skool_slugs = [...(b.match(/export const SKOOL_GROUPS[^=]*= \[([^\]]*)\]/)?.[1] ?? "").matchAll(/"([^"]+)"/g)].map((m) => m[1]).filter(real);
   if (c.instagram_handle || c.database_id) saveConfig(c);
   return c;
 }
@@ -194,7 +189,7 @@ function setEnv(key, value) {
   else lines.push(`${key}=${value}`);
   writeFileSync(ENV_FILE, lines.join("\n").replace(/\n*$/, "\n"));
 }
-const SECRET_NAMES = ["INBOUND_SECRET", "ADMIN_PASSWORD", "META_VERIFY_TOKEN", "META_APP_SECRET", "ANTHROPIC_API_KEY", "REVIEW_PASSWORD", "SKOOL_AUTH_TOKEN", "ALERT_TOPIC", "MANYCHAT_API_KEY"];
+const SECRET_NAMES = ["ADMIN_PASSWORD", "META_VERIFY_TOKEN", "META_APP_SECRET", "REVIEW_PASSWORD", "ALERT_TOPIC"];
 const hex = (bytes) => randomBytes(bytes).toString("hex");
 // A password a person can read and type: four groups, no look-alike characters.
 function password() {
@@ -207,7 +202,6 @@ function password() {
 
 const cleanHandle = (s) => s.trim().replace(/^https?:\/\/(www\.)?instagram\.com\//i, "").replace(/^@/, "").replace(/[/?].*$/, "").toLowerCase();
 const cleanSite = (s) => s.trim().replace(/^https?:\/\//i, "").replace(/\/+$/, "");
-const skoolSlug = (link) => link.match(/skool\.com\/([a-z0-9-]+)/i)?.[1]?.toLowerCase() ?? null;
 const ts = (s) => JSON.stringify(String(s)); // a safe TypeScript / JSON string literal
 
 // Writes wrangler.jsonc and src/brand.ts from their templates. A value you haven't given yet stays a REPLACE marker,
@@ -217,8 +211,7 @@ function build(c) {
   let w = readFileSync(at("templates", "wrangler.jsonc"), "utf8");
   w = w
     .replace('"name": "fewchat"', `"name": ${ts(name)}${c.cloudflare_account_id ? `,\n  "account_id": ${ts(c.cloudflare_account_id)}` : ""}`)
-    .replace('"database_name": "fewchat"', `"database_name": ${ts(name)}`)
-    .replaceAll('"queue": "fewchat-send"', `"queue": ${ts(`${name}-send`)}`);
+    .replace('"database_name": "fewchat"', `"database_name": ${ts(name)}`);
   if (c.database_id) w = w.replace("REPLACE_D1_DATABASE_ID", c.database_id);
   if (c.instagram_app_id) w = w.replace("REPLACE_INSTAGRAM_APP_ID", c.instagram_app_id);
   if (c.login === "unified") w = w.replace('"META_LOGIN_CONFIG_ID": ""', `"META_LOGIN_CONFIG_ID": ${ts(c.login_config_id || "REPLACE_LOGIN_CONFIG_ID")}`);
@@ -235,12 +228,8 @@ function build(c) {
   set("REPLACE_BUSINESS_NAME", c.business_name);
   set("REPLACE_WEBSITE", c.website || (handle ? `instagram.com/${handle}` : ""));
   set("REPLACE_CONTACT_EMAIL", c.contact_email);
-  set("REPLACE_COMMUNITY_NAME", c.community_name || c.business_name);
-  if (handle) b = b.replace('["REPLACE-SKOOL-SLUG"]', JSON.stringify(c.skool_slugs ?? []));
   writeIfChanged(at("src", "brand.ts"), `// BUILT by \`npm run setup\` from templates/brand.ts and fewchat.config.json. Edit those, not this file.\n${b}`);
 
-  // The optional AI's script: yours to write, so it is only ever copied in once.
-  for (const f of ["prompt.ts", "knowledge.ts"]) if (!existsSync(at("src", f))) copyFileSync(at("templates", f), at("src", f));
 }
 function writeIfChanged(file, text) {
   if (!existsSync(file) || readFileSync(file, "utf8") !== text) writeFileSync(file, text);
@@ -255,7 +244,6 @@ function placeholders() {
   }
   return left;
 }
-const aiScriptReady = () => ["prompt.ts", "knowledge.ts"].every((f) => existsSync(at("src", f)) && !/<<FILL/.test(readFileSync(at("src", f), "utf8")));
 
 // ------------------------------------------------------------------------------------------------------ Cloudflare
 
@@ -350,18 +338,6 @@ function ensureDatabase(c) {
   if (!created) throw fail([`Cloudflare didn't create the database "${name}":`, `      ${reason(made.out)}`]);
   c.database_id = created.uuid;
   ok(`Created your database "${name}"`);
-}
-function ensureQueue(c) {
-  if (LOCAL) return;
-  const name = `${c.worker_name}-send`;
-  const r = wrangler(["queues", "create", name]);
-  if (r.ok) return ok(`Created the send queue "${name}"`);
-  if (/already (exists|taken)|11009/i.test(r.out)) return ok(`Send queue "${name}" is there`);
-  throw fail([
-    `Cloudflare didn't create the send queue "${name}":`,
-    `      ${reason(r.out)}`,
-    "If it says queues aren't on your plan: open dash.cloudflare.com → Workers & Pages → Plans, switch to Workers Paid ($5 a month), then run `npm run setup` again.",
-  ]);
 }
 
 // One SQL statement against the database, as rows. Never printed.
@@ -613,7 +589,6 @@ async function basics(c) {
     const profile = `https://www.instagram.com/${c.instagram_handle}/`;
     c.link = TTY && need.length ? await ask("One link your DMs can send with a single tap: your site, shop or community. " + dim("(you can change it any time in Settings)"), { fallback: profile, check: (v) => (/^https:\/\/\S+\.\S+$/.test(v) ? null : "Paste the full link, starting with https://") }) : profile;
   }
-  if (!c.skool_slugs?.length && skoolSlug(c.link)) c.skool_slugs = [skoolSlug(c.link)];
   if (!/^[a-z0-9][a-z0-9-]{0,50}$/.test(c.worker_name)) throw fail(`"${c.worker_name}" can't be a Worker name: use lowercase letters, numbers and dashes.`);
   saveConfig(c);
   build(c);
@@ -753,17 +728,16 @@ async function setup() {
     ]);
   }
 
-  step("Database and send queue", "The database keeps your conversations and automations. The queue sends messages in order.");
+  step("Database", "The database keeps your conversations and automations.");
   ensureDatabase(c);
   saveConfig(c);
   build(c);
-  ensureQueue(c);
   migrate(c);
 
   step("Passwords and keys", "Made on this computer, saved in .env, and stored encrypted in your Worker.");
   const env = readEnv();
   let made = 0;
-  for (const [k, make] of [["INBOUND_SECRET", () => hex(16)], ["META_VERIFY_TOKEN", () => hex(16)], ["ADMIN_PASSWORD", password]]) {
+  for (const [k, make] of [["META_VERIFY_TOKEN", () => hex(16)], ["ADMIN_PASSWORD", password]]) {
     if (!env[k]) {
       setEnv(k, make());
       made++;
@@ -810,7 +784,6 @@ async function setup() {
   say(`   Console:   ${c.url}/admin/dashboard`);
   say(`   Next:      make your first automation → README.md, "Your first automation"`);
   say(`   Any time:  npm run check   ${dim("(is everything working?)")}`);
-  if (!aiScriptReady()) say(dim("   The AI replies (beta) stay off until you write their script: see docs/AI.md. Everything else works without them."));
 }
 
 // ----------------------------------------------------------------------------------------------------------- check
@@ -851,7 +824,7 @@ async function check() {
 
   const env = readEnv();
   const listed = wrangler(["secret", "list", "--name", c.worker_name]);
-  const missing = ["INBOUND_SECRET", "ADMIN_PASSWORD", "META_VERIFY_TOKEN", "META_APP_SECRET"].filter((k) => !listed.out.includes(`"${k}"`));
+  const missing = ["ADMIN_PASSWORD", "META_VERIFY_TOKEN", "META_APP_SECRET"].filter((k) => !listed.out.includes(`"${k}"`));
   if (listed.ok && missing.length) no(`Missing in the Worker: ${missing.join(", ")}`, missing.includes("META_APP_SECRET") && !env.META_APP_SECRET ? "The Meta app isn't finished. Run `npm run setup`." : "Run `npm run setup`: it stores them again.");
   else if (listed.ok) ok("Passwords and keys are stored");
 
@@ -904,8 +877,6 @@ async function check() {
     info("A handful is normal (deleted comments, accounts that vanished). Many of one kind: see docs/TROUBLESHOOTING.md.");
   } else if (errors.ok) ok("No problems logged in the last 24 hours");
 
-  if (aiScriptReady() && env.ANTHROPIC_API_KEY) ok("AI replies (beta) are ready to switch on in the console");
-  else info("AI replies (beta) are off: optional, see docs/AI.md.");
   done(problems);
 }
 function done(problems) {

@@ -1,7 +1,6 @@
 import { IG_HANDLE } from "./brand";
 import { clearCookie, isPhone, loginPage, ownerId, sessionCookie } from "./session";
 import { handleEcho } from "./autonomy";
-import { afterInbound } from "./fastpath";
 import { automationsPage, handleAdminPost, role } from "./admin";
 import { drainComments, handleComment, lockNextPost, tellBacklog } from "./comments";
 import { syncComments } from "./comment_sync";
@@ -12,19 +11,13 @@ import { consoleRoute } from "./dashboard";
 import { fillMessageKeys, getLead, getSetting, recordInbound, setSetting } from "./db";
 import { flowClick, flowSignals, handlePostback, handleRead, inboundFlow, parsePostbacks, parseReads, pendingFlow, resumeInbound, runDueFlows } from "./flows";
 import { handleClick } from "./links";
-import { getSubscriber, parseInbound } from "./manychat";
 import { authorizeUrl, exchangeCode, exchangeUnified, graph, graphUnheld, fetchProfile, parseComments, parseMessageUpdates, parseParts, parseReplies, parseSignedRequest, parseWebhook, linkedPage, pageShared, subscribe, subscribeTaps, unifiedToken, metaBusy, metaHeld, useAccount, useMetaState, useOtherToken, usePage, verifySignature } from "./meta";
 import { applyUpdate, mediaRoute, saveParts, saveReplyTo } from "./attachments";
 import { legalPage } from "./pages";
 import { saveProfile } from "./profiles";
 import { withSettings } from "./settings";
 import { FAVICON, FAVICON_SVG } from "./theme";
-import { syncJoins } from "./joins";
-import { syncRoster } from "./roster";
-import { refreshMoves } from "./moves";
-import { refreshCommunity } from "./community";
-import { learnFromHandoffs } from "./learn";
-import { runSendJobs, tick, type Env, type SendJob } from "./setter";
+import { tick, type Env } from "./setter";
 import { ping } from "./live";
 
 export { LiveHub } from "./live";
@@ -53,7 +46,7 @@ async function handleMeta(req: Request, env: Env, ctx: ExecutionContext): Promis
   }
   await webhookSeen(env.DB, Date.now()); // so a silent webhook can be noticed (src/health.ts)
   const payload = JSON.parse(raw);
-  for (const c of parseComments(payload)) await handleComment(env.DB, token, env.SKOOL_LINK, c, Date.now());
+  for (const c of parseComments(payload)) await handleComment(env.DB, token, env.LINK, c, Date.now());
   const signals = flowSignals(payload);
   const touched = new Set<string>();
   for (const ev of parseWebhook(payload)) {
@@ -70,10 +63,8 @@ async function handleMeta(req: Request, env: Env, ctx: ExecutionContext): Promis
     const fresh = await recordInbound(env.DB, { subscriber_id: ev.lead_id, username: profile.username, first_name: profile.name, text: ev.text, mid: ev.mid, pending }, ev.at);
     if (lookup) await saveProfile(env.DB, ev.lead_id, profile, Date.now());
     if (!fresh) continue;
-    // Keyword / story / welcome flows answer instantly; anything they don't cover waits for the AI
-    // (autopilot's fast path stands down once a flow reply is the thread's latest message).
+    // Keyword / story / welcome flows answer instantly.
     if (token) await inboundFlow(env, token, ev, sig, !known, Date.now());
-    ctx.waitUntil(afterInbound(env, ev));
   }
   if (token) for (const pb of parsePostbacks(payload)) await handlePostback(env, token, pb, Date.now());
   // Structure for the Inbox (images, shares, stories...) and reactions / edits / unsends on messages we have.
@@ -324,30 +315,6 @@ async function route(req: Request, env: Env, ctx: ExecutionContext): Promise<Res
     if (pathname === "/favicon.ico") return new Response(FAVICON_SVG, { headers: { "Content-Type": "image/svg+xml", "Cache-Control": "public, max-age=86400" } });
     if (pathname === "/privacy" || pathname === "/terms" || pathname === "/data-deletion") return legalPage(pathname);
 
-    // Manychat External Request (Default Reply flow) -> one inbound DM.
-    if (pathname === "/manychat" && req.method === "POST") {
-      if (!env.INBOUND_SECRET || req.headers.get("X-Setter-Key") !== env.INBOUND_SECRET) {
-        return new Response("unauthorized", { status: 401 });
-      }
-      const inbound = parseInbound(await req.json().catch(() => null));
-      if (inbound) {
-        // Key the lead by its Instagram id so it's the same thread Meta's webhooks and comments land on.
-        const sub = await getSubscriber(env.MANYCHAT_API_KEY, inbound.subscriber_id).catch(() => null);
-        await recordInbound(
-          env.DB,
-          {
-            subscriber_id: sub?.ig_id ?? inbound.subscriber_id,
-            username: inbound.username ?? sub?.ig_username ?? null,
-            first_name: inbound.first_name ?? sub?.name ?? null,
-            text: inbound.text,
-            mc_id: inbound.subscriber_id,
-          },
-          Date.now(),
-        );
-      }
-      return Response.json({ ok: true, recorded: Boolean(inbound) });
-    }
-
     if (pathname.startsWith("/admin")) {
       const who = await role(req, env);
       // No credentials at all: the Instagram login page. Wrong password, or the "use the password" link: basic auth.
@@ -377,29 +344,18 @@ async function route(req: Request, env: Env, ctx: ExecutionContext): Promise<Res
 export default {
   fetch: guarded,
 
-  async queue(batch: MessageBatch<SendJob>, env: Env): Promise<void> {
-    await login(env);
-    await runSendJobs(await withSettings(env), batch.messages.map((m) => m.body));
-    batch.ackAll();
-  },
-
   async scheduled(_event: ScheduledController, env: Env, ctx: ExecutionContext): Promise<void> {
     ctx.waitUntil(
       Promise.all([withSettings(env), login(env)]).then(([e]) =>
         // Each step on its own: one failing never stops the rest, and five failures in a row text the owner.
         Promise.all([
-          cronStep(e, "setter", Date.now(), () => tick(e, Date.now())),
+          cronStep(e, "housekeeping", Date.now(), () => tick(e, Date.now())),
           cronStep(e, "flow delays", Date.now(), () => runDueFlows(e, Date.now())),
           cronStep(e, "resume", Date.now(), () => resumeInbound(e, Date.now())), // DMs and taps a database restart cut off
           // While Meta's rate limit holds (or the budget is nearly used), what can wait does; see RATE_LIMITED in src/meta.ts.
           cronStep(e, "broadcasts", Date.now(), async () => metaBusy() || runBroadcasts(e, Date.now())), // a few a minute, inside the 24h window only
-          cronStep(e, "skool joins", Date.now(), () => syncJoins(e, Date.now())), // new Skool members, matched to their DM lead
-          cronStep(e, "skool roster", Date.now(), () => syncRoster(e, Date.now())), // members + churned, so the setter never pitches a customer
-          cronStep(e, "skool facts", Date.now(), () => refreshCommunity(e, Date.now())), // call times, size, activity, classroom
-          cronStep(e, "learn", Date.now(), () => learnFromHandoffs(e, Date.now())), // The owner's own answers to handoffs become knowledge
-          cronStep(e, "funnel moves", Date.now(), () => refreshMoves(e, Date.now())), // the funnel's furthest move per lead
           // Held, a retry would only use up one of the comment's tries.
-          cronStep(e, "comment queue", Date.now(), async () => metaHeld() || drainComments(e.DB, await getSetting(e.DB, "ig_token"), e.SKOOL_LINK, Date.now())),
+          cronStep(e, "comment queue", Date.now(), async () => metaHeld() || drainComments(e.DB, await getSetting(e.DB, "ig_token"), e.LINK, Date.now())),
           cronStep(e, "comment backfill", Date.now(), async () => metaBusy(Date.now(), "read") || syncComments(e, Date.now())), // comments the webhook missed
           cronStep(e, "backlog replies", Date.now(), async () => metaBusy(Date.now(), "read") || tellBacklog(e, await getSetting(e.DB, "ig_token"), Date.now())), // refused comments from before the DM-keyword reply, one a minute
           cronStep(e, "next post", Date.now(), async () => metaHeld(Date.now(), "read") || lockNextPost(e.DB, await getSetting(e.DB, "ig_token"), Date.now())), // a Next Post or Reel trigger finds its post
@@ -410,4 +366,4 @@ export default {
       ),
     );
   },
-} satisfies ExportedHandler<Env, SendJob>;
+} satisfies ExportedHandler<Env>;

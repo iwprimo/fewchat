@@ -1,9 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { makeD1 } from "./d1shim";
 
-vi.mock("../src/brain", async (orig) => ({ ...(await orig<typeof import("../src/brain")>()), decide: vi.fn() }));
-
-import { decide } from "../src/brain";
 import * as db from "../src/db";
 import { drainComments } from "../src/comments";
 import { buildMessage, flowTypingMs, ORIGIN, resumeInbound, runDueFlows } from "../src/flows";
@@ -21,17 +18,9 @@ const ctx = { waitUntil: () => {}, passThroughOnException: () => {} } as unknown
 function makeEnv(): Env {
   return {
     DB: makeD1(),
-    ANTHROPIC_API_KEY: "test",
-    MANYCHAT_API_KEY: "",
-    INBOUND_SECRET: "s",
     ADMIN_PASSWORD: "pw",
     REVIEW_PASSWORD: "rv",
-    AI: {} as Ai,
-    SKOOL_LINK: LINK,
-    AUTOPILOT: "true", // the AI is on (autopilot) or off; off drafts nothing
-    REPLY_DELAY_MIN_S: "60",
-    REPLY_DELAY_MAX_S: "240",
-    TRANSPORT: "meta",
+    LINK: LINK,
     META_IG_APP_ID: "100000000000001",
     META_APP_SECRET: "appsecret",
     META_VERIFY_TOKEN: "vt",
@@ -116,7 +105,6 @@ beforeEach(() => {
       return Response.json({ success: true });
     }),
   );
-  vi.mocked(decide).mockReset().mockResolvedValue({ action: "reply", bubbles: ["yo"], stage: "lead", note: "" });
 });
 afterEach(() => vi.unstubAllGlobals());
 
@@ -130,7 +118,7 @@ async function connected() {
 }
 
 describe("buildMessage", () => {
-  const text = "get it {{SKOOL_LINK}}";
+  const text = "get it {{LINK}}";
   it("plain text, quick replies, and button templates capped at 3 buttons", () => {
     expect(buildMessage({ text, buttons: [] }, [], 7, LINK).message).toEqual({ text: `get it ${LINK}` });
     const qr = buildMessage({ text, buttons: [] }, [{ id: "q0", title: "Yes please" }, { id: "q1", title: "No" }], 7, LINK);
@@ -143,7 +131,7 @@ describe("buildMessage", () => {
     });
     expect(qr.text).toBe(`get it ${LINK}\n[buttons: Yes please | No]`);
     const tpl = buildMessage(
-      { text, buttons: [{ id: "join", title: "Join", url: "{{SKOOL_LINK}}" }, { id: "more", title: "More" }] },
+      { text, buttons: [{ id: "join", title: "Join", url: "{{LINK}}" }, { id: "more", title: "More" }] },
       [{ id: "a", title: "A" }, { id: "b", title: "B" }],
       9,
       LINK,
@@ -167,9 +155,9 @@ describe("buildMessage", () => {
 });
 
 describe("DM keyword automations", () => {
-  it("answer instantly, once per person, and the AI only takes the next message", async () => {
+  it("answer instantly, once per person", async () => {
     const env = await connected();
-    await addAuto(env, { keyword: "guide, ai", dm: "here's the guide {{SKOOL_LINK}}", quick_replies: "Thanks!" });
+    await addAuto(env, { keyword: "guide, ai", dm: "here's the guide {{LINK}}", quick_replies: "Thanks!" });
     await post(env, dm("m1", { text: "can I get the GUIDE pls" }));
     await post(env, dm("m1", { text: "can I get the GUIDE pls" })); // webhook retry
     expect(sent()).toEqual([{ text: `here's the guide ${LINK}`, quick_replies: [{ content_type: "text", title: "Thanks!", payload: "q:1:q0" }] }]);
@@ -180,25 +168,15 @@ describe("DM keyword automations", () => {
       ["lead", "can I get the GUIDE pls"],
       ["bot", `here's the guide ${LINK}\n[buttons: Thanks!]`],
     ]);
-    // The flow answered, so the AI has nothing to draft.
-    await tick(env, Date.now() + MIN);
-    expect(decide).not.toHaveBeenCalled();
-
-    // Same keyword again: no second send, it's the AI's turn, and the AI sees the whole thread.
+    // Same keyword again: no second send; the message waits in the Inbox.
     await post(env, dm("m2", { text: "guide didnt load, send the guide again?" }));
     expect(sends()).toHaveLength(1);
-    await tick(env, Date.now() + 2 * MIN);
-    expect(decide).toHaveBeenCalledTimes(1);
-    expect(vi.mocked(decide).mock.calls[0][2].map((m) => m.text)).toEqual([
-      "can I get the GUIDE pls",
-      `here's the guide ${LINK}\n[buttons: Thanks!]`,
-      "guide didnt load, send the guide again?",
-    ]);
+    expect((await thread(env)).at(-1)).toEqual(["lead", "guide didnt load, send the guide again?"]);
   });
 
-  it("a quick reply with no target is just a message for the AI; one with a target runs that automation", async () => {
+  it("a quick reply with no target is just a message in the Inbox; one with a target runs that automation", async () => {
     const env = await connected();
-    const bonus = await addAuto(env, { source: "none", name: "bonus", dm: "bonus vid: {{SKOOL_LINK}}" });
+    const bonus = await addAuto(env, { source: "none", name: "bonus", dm: "bonus vid: {{LINK}}" });
     await addAuto(env, { keyword: "start", dm: "want the bonus?", quick_replies: "Yes > bonus\nNah" });
     await post(env, dm("m1", { text: "start" }));
     await post(env, dm("m2", { text: "Nah", quick_reply: { payload: "q:1:0" } }));
@@ -245,19 +223,6 @@ describe("DM keyword automations", () => {
     await post(env, dm("n1", { text: "guide" }, "777"));
     expect(sent()[1]).toEqual({ text: "guide" });
     expect(sends()).toHaveLength(2);
-  });
-
-  it("a follower welcomed by Manychat's Follow to DM isn't new: no second welcome, the setter answers their reply", async () => {
-    const env = await connected();
-    await addAuto(env, { source: "welcome", dm: "welcome in!" });
-    await post(env, echo("mc-1", { text: "thanks for the follow! want my free AI guide?", app_id: 1234 })); // sent by Manychat's app, so not a manual reply
-    await post(env, dm("m1", { text: "yes pls" }));
-    expect(sends()).toHaveLength(0);
-    await tick(env, Date.now() + MIN);
-    expect(vi.mocked(decide).mock.calls[0][2].map((m) => [m.role, m.text])).toEqual([
-      ["bot", "thanks for the follow! want my free AI guide?"],
-      ["lead", "yes pls"],
-    ]);
   });
 
   it("paused automations and a missing Instagram connection send nothing", async () => {
@@ -398,7 +363,7 @@ describe("multi-step flows", () => {
   it("a comment's private reply carries the button; the tap opens the window for the rest", async () => {
     const env = await connected();
     const id = await addAuto(env, { source: "comment", keyword: "whop", dm: "tap for the guide", next_title: "Send it" });
-    await addStep(env, id, 0, { text: "here: {{SKOOL_LINK}}" });
+    await addStep(env, id, 0, { text: "here: {{LINK}}" });
     await post(env, comment("WHOP"));
     expect(sends()[0].body.recipient).toEqual({ comment_id: "c1" });
     expect(sent()[0].attachment.payload.buttons).toEqual([{ type: "postback", title: "Send it", payload: "b:1:nx" }]);
@@ -426,7 +391,7 @@ describe("multi-step flows", () => {
 describe("ice breakers and main menu", () => {
   it("saves to Instagram with automation payloads, subscribes postbacks, and taps run the automation or reach the AI", async () => {
     const env = await connected();
-    const join = await addAuto(env, { source: "none", name: "join", dm: "here's the link {{SKOOL_LINK}}" });
+    const join = await addAuto(env, { source: "none", name: "join", dm: "here's the link {{LINK}}" });
     const res = await worker.fetch(admin("/admin/flows/icebreakers", { lines: "How do I join? > join\nWhat do you teach?" }), env, ctx);
     expect(res.status).toBe(303);
     const profile = calls.find((c) => c.url.endsWith("/me/messenger_profile"))!;
@@ -444,7 +409,7 @@ describe("ice breakers and main menu", () => {
     expect((await db.history(env.DB, "888")).map((m) => m.text)).toEqual(["[tapped] What do you teach?"]);
     expect((await db.getLead(env.DB, "888"))?.username).toBe("lead.handle");
 
-    await worker.fetch(admin("/admin/flows/menu", { lines: "Join | {{SKOOL_LINK}}\nFree guide > join\nAsk me" }), env, ctx);
+    await worker.fetch(admin("/admin/flows/menu", { lines: "Join | {{LINK}}\nFree guide > join\nAsk me" }), env, ctx);
     expect(calls.filter((c) => c.url.endsWith("/me/messenger_profile")).at(-1)!.body).toEqual({
       platform: "instagram",
       persistent_menu: [
